@@ -1,4 +1,3 @@
-cat << 'EOF' > /opt/filter-ress-api/server.js
 const express = require("express");
 const cors = require("cors");
 
@@ -146,6 +145,10 @@ async function getThumbnails(type, ids) {
   return map;
 }
 
+app.get("/api/health", (req, res) => {
+  res.json({ ok: true, service: "filter-ress-api" });
+});
+
 app.post("/api/check", async (req, res) => {
   const lines = Array.isArray(req.body?.lines)
     ? req.body.lines
@@ -243,7 +246,7 @@ app.post("/api/check", async (req, res) => {
       social,
       inventoryStatus: inventoryPrivate ? "private" : "public",
       statusCheck,
-      specialBoxes, // kotak kecil memanjang: korblox, headless, malvino
+      specialBoxes,
       favoriteGames: favGames.map((g) => ({
         id: g.id,
         name: g.name,
@@ -281,5 +284,3 @@ app.post("/api/check", async (req, res) => {
 app.listen(PORT, "127.0.0.1", () => {
   console.log(`Checker API running on http://127.0.0.1:${PORT}`);
 });
-EOF
-systemctl restart filter-ress-api
