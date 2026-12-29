@@ -85,13 +85,19 @@ function parseLine(line) {
   };
 }
 
-async function fetchJson(url) {
-  try {
-    const res = await fetch(url, { headers: { "User-Agent": "filter-ress-checker/1.0" } });
-    if (!res.ok) return { ok: false, status: res.status, data: null };
-    return { ok: true, status: res.status, data: await res.json() };
-  } catch {
-    return { ok: false, status: 0, data: null };
+async function fetchJson(url, retries = 1) {
+  for (let i = 0; i <= retries; i++) {
+    try {
+      const res = await fetch(url, { headers: { "User-Agent": "filter-ress-checker/1.0" } });
+      if (!res.ok) {
+        if (i < retries && res.status >= 500) continue;
+        return { ok: false, status: res.status, data: null };
+      }
+      return { ok: true, status: res.status, data: await res.json() };
+    } catch {
+      if (i < retries) continue;
+      return { ok: false, status: 0, data: null };
+    }
   }
 }
 
