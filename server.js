@@ -96,118 +96,6 @@ function parseLine(line, fallbackIp = null) {
   };
 }
 
-const favGamesCache = new Map();
-const FAV_GAMES_TTL_MS = 10 * 60 * 1000; // 10 menit
-
-async function fetchFavoriteGamesWithThumbs(userId) {
-  const uid = Number(userId);
-  if (!Number.isFinite(uid) || uid <= 0) return [];
-
-  const cached = favGamesCache.get(uid);
-  if (cached && cached.expiresAt > Date.now()) {
-    return cached.items;
-  }
-
-  try {
-    const res = await fetch(
-      `https://games.roblox.com/v2/users/${uid}/favorite/games?limit=20&sortOrder=Desc`,
-      {
-        headers: {
-          "User-Agent": "Mozilla/5.0",
-          Accept: "application/json",
-        },
-      }
-    );
-    if (!res.ok) {
-      console.error("[favoriteGamesWithThumbs] HTTP", res.status, uid);
-      return [];
-    }
-
-    const json = await res.json();
-    const list = Array.isArray(json?.data) ? json.data : [];
-    if (!list.length) {
-      favGamesCache.set(uid, { items: [], expiresAt: Date.now() + FAV_GAMES_TTL_MS });
-      return [];
-    }
-
-    const universeIds = [...new Set(list.map((g) => Number(g?.id)).filter((id) => id > 0))].slice(0, 20);
-    const thumbMap = new Map();
-
-    if (universeIds.length) {
-      const thumbUrl =
-        `https://thumbnails.roblox.com/v1/games/multiget/thumbnails` +
-        `?universeIds=${universeIds.join(",")}&size=150x150&format=Png&isCircular=false`;
-      const tRes = await fetch(thumbUrl, {
-        headers: { "User-Agent": "Mozilla/5.0", Accept: "application/json" },
-      });
-      if (tRes.ok) {
-        const tJson = await tRes.json();
-        for (const entry of tJson?.data || []) {
-          const uniId = Number(entry?.universeId);
-          const img = entry?.thumbnails?.[0]?.imageUrl || "";
-          if (uniId > 0 && img) thumbMap.set(uniId, img);
-        }
-      }
-    }
-
-    const items = list.map((g) => {
-      const universeId = Number(g?.id) || null;
-      const rootPlaceId = Number(g?.rootPlaceId) || null;
-      return {
-        id: universeId,
-        universeId,
-        rootPlaceId,
-        name: g?.name || "Unknown Game",
-        imageUrl: thumbMap.get(universeId) || "",
-        source: "favorites",
-      };
-    });
-
-    favGamesCache.set(uid, { items, expiresAt: Date.now() + FAV_GAMES_TTL_MS });
-    return items;
-  } catch (err) {
-    console.error("[favoriteGamesWithThumbs] ERR", uid, err?.message || err);
-    return [];
-  }
-}
-
-async function resolveFavoriteGames(userId, existingFavGames = [], recentBadgeGames = []) {
-  const normalizedExisting = Array.isArray(existingFavGames)
-    ? existingFavGames
-        .map((g) => ({
-          id: Number(g?.id ?? g?.universeId) || null,
-          universeId: Number(g?.universeId ?? g?.id) || null,
-          rootPlaceId: Number(g?.rootPlaceId) || null,
-          name: g?.name || "Unknown Game",
-          imageUrl: g?.imageUrl || g?.thumbnail || "",
-          source: g?.source || "favorites",
-        }))
-        .filter((g) => g.name)
-    : [];
-
-  if (normalizedExisting.length > 0) {
-    return normalizedExisting;
-  }
-
-  const fetched = await fetchFavoriteGamesWithThumbs(userId);
-  if (fetched.length > 0) {
-    return fetched;
-  }
-
-  if (Array.isArray(recentBadgeGames) && recentBadgeGames.length > 0) {
-    return recentBadgeGames.slice(0, 10).map((g) => ({
-      id: Number(g?.id ?? g?.universeId) || null,
-      universeId: Number(g?.universeId ?? g?.id) || null,
-      rootPlaceId: Number(g?.rootPlaceId) || null,
-      name: g?.name || "Recent Game",
-      imageUrl: g?.thumbnail || g?.imageUrl || "",
-      source: "recent-badges-fallback",
-    }));
-  }
-
-  return [];
-}
-
 const ipGeoCache = new Map();
 const IP_GEO_TTL_MS = 6 * 60 * 60 * 1000;
 
@@ -309,12 +197,14 @@ const avatarCache = new Map(); // userId -> { expiresAt, assets, staleUntil }
 const thumbCache = new Map(); // key -> { expiresAt, url }
 const badgeCache = new Map(); // userId -> { expiresAt, staleUntil, payload }
 const gameMetaCache = new Map(); // universeId -> { expiresAt, name }
+const favGamesCache = new Map(); // userId -> { expiresAt, items }
 const BADGE_TTL_MS = 15 * 60 * 1000;
 const BADGE_STALE_MS = 2 * 60 * 60 * 1000;
 const GAME_META_TTL_MS = 60 * 60 * 1000;
 const AVATAR_TTL_MS = 15 * 60 * 1000; // 15 menit cache segar
 const AVATAR_STALE_MS = 2 * 60 * 60 * 1000; // 2 jam fallback saat 429
 const THUMB_TTL_MS = 30 * 60 * 1000; // 30 menit cache thumbnail
+const FAV_GAMES_TTL_MS = 5 * 60 * 1000;
 
 let robloxQueue = Promise.resolve();
 let lastRobloxCall = 0;
@@ -469,7 +359,7 @@ async function getGameNamesCached(universeIds) {
 
 async function awardBadgeMap(userId, badgeIds) {
   const unique = [...new Set(badgeIds.map(Number).filter(Boolean))];
-  if (!unique.length) return { ok: false, forbidden: false, stale: false, set: new Set() };
+  if (!unique.length) return { ok: false, forbidden: false, stale: false, set: new Set(), recentRaw: [] };
   const now = Date.now();
   const cached = badgeCache.get(String(userId));
   if (cached && cached.expiresAt > now) {
@@ -610,6 +500,73 @@ async function getThumbnails(type, ids) {
   return result;
 }
 
+async function fetchFavoriteGamesWithThumbs(userId) {
+  const uid = String(userId || "").trim();
+  if (!uid) return [];
+
+  const cached = favGamesCache.get(uid);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.items;
+  }
+
+  const res = await fetchJsonSafe(
+    `https://games.roblox.com/v2/users/${encodeURIComponent(uid)}/favorite/games?accessFilter=2&limit=25&sortOrder=Desc`,
+    { retries: 1, baseDelay: 900 }
+  );
+  if (!res.ok) {
+    favGamesCache.set(uid, { items: [], expiresAt: Date.now() + 60 * 1000 });
+    return [];
+  }
+
+  const rawList = Array.isArray(res.data?.data) ? res.data.data : [];
+  const sliced = rawList.slice(0, 10);
+  const universeIds = sliced.map((g) => g?.id ?? g?.universeId).filter(Boolean);
+  const thumbs = universeIds.length ? await getThumbnails("game", universeIds) : {};
+
+  const items = sliced.map((g) => {
+    const id = g?.id ?? g?.universeId ?? null;
+    return {
+      id,
+      name: g?.name || "Unknown Game",
+      thumbnail: id ? thumbs[String(id)] || null : null,
+      source: "favorites",
+    };
+  });
+
+  favGamesCache.set(uid, { items, expiresAt: Date.now() + FAV_GAMES_TTL_MS });
+  return items;
+}
+
+async function resolveFavoriteGames(userId, existingFavGames = [], recentBadgeGames = [], gameThumbs = {}) {
+  if (Array.isArray(existingFavGames) && existingFavGames.length > 0) {
+    return existingFavGames.slice(0, 10).map((g) => {
+      const id = g?.id ?? g?.universeId ?? null;
+      return {
+        id,
+        name: g?.name || "Unknown Game",
+        thumbnail: g?.thumbnail || (id ? gameThumbs[String(id)] || null : null),
+        source: g?.source || "favorites",
+      };
+    });
+  }
+
+  const fetched = await fetchFavoriteGamesWithThumbs(userId);
+  if (fetched.length > 0) {
+    return fetched;
+  }
+
+  if (Array.isArray(recentBadgeGames) && recentBadgeGames.length > 0) {
+    return recentBadgeGames.slice(0, 10).map((g) => ({
+      id: g?.id ?? g?.universeId ?? null,
+      name: g?.name || "Unknown Game",
+      thumbnail: g?.thumbnail || g?.thumbnailUrl || null,
+      source: "recentBadgeGames",
+    }));
+  }
+
+  return [];
+}
+
 app.get("/api/health", (req, res) => {
   res.json({ ok: true, service: "filter-ress-api" });
 });
@@ -670,14 +627,6 @@ app.post("/api/check", async (req, res) => {
         ),
       ]);
 
-const rawFavList = Array.isArray(favRes?.data?.data)
-  ? favRes.data.data
-  : Array.isArray(favRes?.data)
-    ? favRes.data
-    : [];
-
-const favoriteGames = await resolveFavoriteGames(userId, rawFavList, recentBadgeGames);
-
     const avatarRes = await fetchJsonSafe(
       `https://thumbnails.roblox.com/v1/users/avatar-headshot?userIds=${userId}&size=150x150&format=Png&isCircular=false`,
       { retries: 2, baseDelay: 900 }
@@ -719,14 +668,25 @@ const favoriteGames = await resolveFavoriteGames(userId, rawFavList, recentBadge
 
     const collectibles = invCollectibles.data?.data || [];
     const collectibleIds = collectibles.map((c) => c.assetId).filter(Boolean);
-    const favGames = favRes.data?.data || [];
-    const favUniverseIds = favGames.map((g) => g.id).filter(Boolean);
+    const rawFavList = Array.isArray(favRes?.data?.data)
+      ? favRes.data.data
+      : Array.isArray(favRes?.data)
+        ? favRes.data
+        : [];
+    const favUniverseIds = rawFavList.map((g) => g?.id ?? g?.universeId).filter(Boolean);
 
     const [assetThumbs, gameThumbs, recentBadgeGames] = await Promise.all([
       getThumbnails("asset", collectibleIds),
       getThumbnails("game", favUniverseIds),
       buildRecentBadgeGames(awarded.recentRaw || [], 5),
     ]);
+
+    const favoriteGames = await resolveFavoriteGames(
+      userId,
+      rawFavList,
+      recentBadgeGames,
+      gameThumbs
+    );
 
     const badgesStatus = awarded.forbidden ? "forbidden" : (awarded.stale ? "stale" : "ok");
 
@@ -745,11 +705,7 @@ const favoriteGames = await resolveFavoriteGames(userId, rawFavList, recentBadge
       badgesStatus,
       badgeBlocked: awarded.forbidden,
       recentBadgeGames,
-      favoriteGames: favGames.map((g) => ({
-        id: g.id,
-        name: g.name,
-        thumbnail: gameThumbs[String(g.id)] || null,
-      })),
+      favoriteGames,
       limiteds: collectibles.map((c) => ({
         assetId: c.assetId,
         name: c.name,
