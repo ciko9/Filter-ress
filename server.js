@@ -298,6 +298,14 @@ app.post("/api/check", async (req, res) => {
   `https://avatar.roblox.com/v1/users/${userId}/avatar`
 );
 const wearing = await getWearingCached(userId);
+    const wearingIds = wearing.map((w) => w.id).filter(Boolean);
+const wearingThumbs = wearingIds.length
+  ? await getThumbnails("asset", wearingIds)
+  : {};
+const wearingWithThumb = wearing.map((w) => ({
+  ...w,
+  thumbnail: wearingThumbs[w.id] || null,
+}));
 
     const inventoryPrivate =
       (!invCollectibles.ok && invCollectibles.status === 403) ||
@@ -342,7 +350,7 @@ const wearing = await getWearingCached(userId);
       social,
       inventoryStatus: inventoryPrivate ? "private" : "public",
       statusCheck,
-      wearing,
+      wearing: wearingWithTumb,
       avatarImage,
       specialBoxes,
       favoriteGames: favGames.map((g) => ({
