@@ -85,6 +85,86 @@ function parseLine(line) {
   };
 }
 
+const avatarCache = new Map(); // userId -> { expiresAt, assets, stale }
+const AVATAR_TTL_MS = 15 * 60 * 1000; // 15 menit cache segar
+const AVATAR_STALE_MS = 2 * 60 * 60 * 1000; // 2 jam fallback saat 429
+
+let robloxQueue = Promise.resolve();
+let lastRobloxCall = 0;
+const MIN_GAP_MS = 1200; // minimal jeda antar request Roblox dari VPS
+
+function enqueueRoblox(fn) {
+  const run = robloxQueue.then(async () => {
+    const wait = Math.max(0, MIN_GAP_MS - (Date.now() - lastRobloxCall));
+    if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+    lastRobloxCall = Date.now();
+    return fn();
+  });
+  robloxQueue = run.catch(() => {});
+  return run;
+}
+
+async function fetchJsonSafe(url, { retries = 3, baseDelay = 1200 } = {}) {
+  for (let i = 0; i <= retries; i++) {
+    const res = await enqueueRoblox(() =>
+      fetch(url, {
+        headers: {
+          "User-Agent": "Mozilla/5.0",
+          Accept: "application/json",
+        },
+      })
+    );
+
+    if (res.ok) {
+      return { ok: true, status: res.status, data: await res.json() };
+    }
+
+    if (i < retries && (res.status === 429 || res.status >= 500)) {
+      const retryAfterSec = Number(res.headers.get("retry-after"));
+      const delay =
+        Number.isFinite(retryAfterSec) && retryAfterSec > 0
+          ? Math.min(retryAfterSec * 1000, 15000)
+          : baseDelay * Math.pow(2, i) + Math.floor(Math.random() * 400);
+      await new Promise((r) => setTimeout(r, delay));
+      continue;
+    }
+
+    return { ok: false, status: res.status, data: null };
+  }
+}
+
+async function getWearingCached(userId) {
+  const now = Date.now();
+  const cached = avatarCache.get(String(userId));
+  if (cached && cached.expiresAt > now) {
+    return cached.assets;
+  }
+
+  const res = await fetchJsonSafe(
+    `https://avatar.roblox.com/v1/users/${userId}/avatar`
+  );
+
+  if (res.ok && Array.isArray(res.data?.assets)) {
+    const assets = res.data.assets.map((a) => ({
+      id: a.id,
+      name: a.name || `Asset ${a.id}`,
+      assetType: a.assetType?.name || "",
+    }));
+    avatarCache.set(String(userId), {
+      assets,
+      expiresAt: now + AVATAR_TTL_MS,
+      staleUntil: now + AVATAR_STALE_MS,
+    });
+    return assets;
+  }
+
+  // Fallback ke data lama kalau kena 429/5xx agar tidak tiba-tiba kosong
+  if (cached && cached.staleUntil > now) {
+    return cached.assets;
+  }
+  return [];
+}
+
 async function fetchJson(url, retries = 1) {
   for (let i = 0; i <= retries; i++) {
     try {
@@ -217,7 +297,7 @@ app.post("/api/check", async (req, res) => {
     const avatarFullRes = await fetchJson(
       `https://avatar.roblox.com/v1/users/${userId}/avatar`
     );
-    const wearing = (avatarFullRes.data?.assets || []).map(a => ({
+    const wearing = await getWearingCached(userId);({
       id: a.id,
       name: a.name || `Asset ${a.id}`,
       assetType: a.assetType?.name || "",
