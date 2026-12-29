@@ -1684,7 +1684,7 @@ async function runFilter(){
           games: favorites,
           limitedItems,
           badges: r.badges || {},
-          wearing: [],
+          wearing: Array.isArray(r.wearing) ? r.wearing : [],
           bio: "",
           rap: 0,
           mark: "none",
