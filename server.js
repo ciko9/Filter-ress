@@ -261,7 +261,7 @@ app.post("/api/check", async (req, res) => {
       inventoryStatus: inventoryPrivate ? "private" : "public",
       statusCheck,
       wearing,
-      avatarimage,
+      avatarImage,
       specialBoxes,
       favoriteGames: favGames.map((g) => ({
         id: g.id,
