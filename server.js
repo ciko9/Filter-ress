@@ -85,9 +85,11 @@ function parseLine(line) {
   };
 }
 
-const avatarCache = new Map(); // userId -> { expiresAt, assets, stale }
+const avatarCache = new Map(); // userId -> { expiresAt, assets, staleUntil }
+const thumbCache = new Map(); // key -> { expiresAt, map }
 const AVATAR_TTL_MS = 15 * 60 * 1000; // 15 menit cache segar
 const AVATAR_STALE_MS = 2 * 60 * 60 * 1000; // 2 jam fallback saat 429
+const THUMB_TTL_MS = 30 * 60 * 1000; // 30 menit cache thumbnail
 
 let robloxQueue = Promise.resolve();
 let lastRobloxCall = 0;
@@ -106,30 +108,38 @@ function enqueueRoblox(fn) {
 
 async function fetchJsonSafe(url, { retries = 3, baseDelay = 1200 } = {}) {
   for (let i = 0; i <= retries; i++) {
-    const res = await enqueueRoblox(() =>
-      fetch(url, {
-        headers: {
-          "User-Agent": "Mozilla/5.0",
-          Accept: "application/json",
-        },
-      })
-    );
+    try {
+      const res = await enqueueRoblox(() =>
+        fetch(url, {
+          headers: {
+            "User-Agent": "Mozilla/5.0",
+            Accept: "application/json",
+          },
+        })
+      );
 
-    if (res.ok) {
-      return { ok: true, status: res.status, data: await res.json() };
+      if (res.ok) {
+        return { ok: true, status: res.status, data: await res.json() };
+      }
+
+      if (i < retries && (res.status === 429 || res.status >= 500)) {
+        const retryAfterSec = Number(res.headers.get("retry-after"));
+        const delay =
+          Number.isFinite(retryAfterSec) && retryAfterSec > 0
+            ? Math.min(retryAfterSec * 1000, 15000)
+            : baseDelay * Math.pow(2, i) + Math.floor(Math.random() * 400);
+        await new Promise((r) => setTimeout(r, delay));
+        continue;
+      }
+
+      return { ok: false, status: res.status, data: null };
+    } catch {
+      if (i < retries) {
+        await new Promise((r) => setTimeout(r, baseDelay * Math.pow(2, i)));
+        continue;
+      }
+      return { ok: false, status: 0, data: null };
     }
-
-    if (i < retries && (res.status === 429 || res.status >= 500)) {
-      const retryAfterSec = Number(res.headers.get("retry-after"));
-      const delay =
-        Number.isFinite(retryAfterSec) && retryAfterSec > 0
-          ? Math.min(retryAfterSec * 1000, 15000)
-          : baseDelay * Math.pow(2, i) + Math.floor(Math.random() * 400);
-      await new Promise((r) => setTimeout(r, delay));
-      continue;
-    }
-
-    return { ok: false, status: res.status, data: null };
   }
 }
 
@@ -147,6 +157,7 @@ async function getWearingCached(userId) {
   if (res.ok && Array.isArray(res.data?.assets)) {
     const assets = res.data.assets.map((a) => ({
       id: a.id,
+      assetId: a.id,
       name: a.name || `Asset ${a.id}`,
       assetType: a.assetType?.name || "",
     }));
@@ -158,36 +169,25 @@ async function getWearingCached(userId) {
     return assets;
   }
 
-  // Fallback ke data lama kalau kena 429/5xx agar tidak tiba-tiba kosong
   if (cached && cached.staleUntil > now) {
     return cached.assets;
   }
   return [];
 }
 
-async function fetchJson(url, retries = 1) {
-  for (let i = 0; i <= retries; i++) {
-    try {
-      const res = await fetch(url, { headers: { "User-Agent": "filter-ress-checker/1.0" } });
-      if (!res.ok) {
-        if (i < retries && res.status >= 500) continue;
-        return { ok: false, status: res.status, data: null };
-      }
-      return { ok: true, status: res.status, data: await res.json() };
-    } catch {
-      if (i < retries) continue;
-      return { ok: false, status: 0, data: null };
-    }
-  }
-}
-
 async function resolveUserId(parsed) {
   if (parsed.loginType !== "username") return null;
-  const res = await fetch("https://users.roblox.com/v1/usernames/users", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ usernames: [parsed.identifier], excludeBannedUsers: false }),
-  });
+  const res = await enqueueRoblox(() =>
+    fetch("https://users.roblox.com/v1/usernames/users", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "User-Agent": "Mozilla/5.0",
+        Accept: "application/json",
+      },
+      body: JSON.stringify({ usernames: [parsed.identifier], excludeBannedUsers: false }),
+    })
+  );
   if (!res.ok) return null;
   const json = await res.json();
   return json.data?.[0]?.id ?? null;
@@ -195,9 +195,9 @@ async function resolveUserId(parsed) {
 
 async function getSocialCounts(userId) {
   const [friends, followers, following] = await Promise.all([
-    fetchJson(`https://friends.roblox.com/v1/users/${userId}/friends/count`),
-    fetchJson(`https://friends.roblox.com/v1/users/${userId}/followers/count`),
-    fetchJson(`https://friends.roblox.com/v1/users/${userId}/followings/count`),
+    fetchJsonSafe(`https://friends.roblox.com/v1/users/${userId}/friends/count`, { retries: 1 }),
+    fetchJsonSafe(`https://friends.roblox.com/v1/users/${userId}/followers/count`, { retries: 1 }),
+    fetchJsonSafe(`https://friends.roblox.com/v1/users/${userId}/followings/count`, { retries: 1 }),
   ]);
   return {
     friends: friends.data?.count ?? 0,
@@ -208,27 +208,54 @@ async function getSocialCounts(userId) {
 
 async function awardBadgeMap(userId, badgeIds) {
   const unique = [...new Set(badgeIds.map(Number).filter(Boolean))];
-  if (!unique.length) return { ok: false, set: new Set() };
-  const res = await fetchJson(
-    `https://badges.roblox.com/v1/users/${userId}/badges/awarded-dates?badgeIds=${unique.join(",")}`
+  if (!unique.length) return { ok: false, forbidden: false, set: new Set() };
+  const res = await fetchJsonSafe(
+    `https://badges.roblox.com/v1/users/${userId}/badges/awarded-dates?badgeIds=${unique.join(",")}`,
+    { retries: 1 }
   );
-  if (!res.ok || !res.data?.data) return { ok: false, set: new Set() };
-  return { ok: true, set: new Set(res.data.data.map((x) => Number(x.badgeId))) };
+  if (!res.ok || !res.data?.data) {
+    return { ok: false, forbidden: res.status === 403, set: new Set() };
+  }
+  return { ok: true, forbidden: false, set: new Set(res.data.data.map((x) => Number(x.badgeId))) };
 }
 
 async function getThumbnails(type, ids) {
-  if (!ids.length) return {};
-  const unique = [...new Set(ids)].slice(0, 100);
-  const endpoint =
-    type === "asset"
-      ? `https://thumbnails.roblox.com/v1/assets?assetIds=${unique.join(",")}&returnPolicy=PlaceHolder&size=150x150&format=Png&isCircular=false`
-      : `https://thumbnails.roblox.com/v1/games/icons?universeIds=${unique.join(",")}&returnPolicy=PlaceHolder&size=150x150&format=Png&isCircular=false`;
-  const res = await fetchJson(endpoint);
-  const map = {};
-  for (const row of res.data?.data || []) {
-    map[row.targetId] = row.imageUrl;
+  const cleanIds = [...new Set((ids || []).map((x) => String(x || "").trim()).filter(Boolean))].slice(0, 100);
+  if (!cleanIds.length) return {};
+
+  const now = Date.now();
+  const result = {};
+  const missing = [];
+
+  for (const id of cleanIds) {
+    const key = `${type}:${id}`;
+    const cached = thumbCache.get(key);
+    if (cached && cached.expiresAt > now) {
+      result[id] = cached.url;
+    } else {
+      missing.push(id);
+    }
   }
-  return map;
+
+  if (missing.length) {
+    const endpoint =
+      type === "asset"
+        ? `https://thumbnails.roblox.com/v1/assets?assetIds=${missing.join(",")}&returnPolicy=PlaceHolder&size=150x150&format=Png&isCircular=false`
+        : `https://thumbnails.roblox.com/v1/games/icons?universeIds=${missing.join(",")}&returnPolicy=PlaceHolder&size=150x150&format=Png&isCircular=false`;
+
+    const res = await fetchJsonSafe(endpoint, { retries: 2, baseDelay: 900 });
+    const rows = res.data?.data || [];
+    for (const row of rows) {
+      const targetId = String(row.targetId ?? "");
+      const url = row.state === "Blocked" ? null : row.imageUrl || null;
+      if (targetId) {
+        result[targetId] = url;
+        thumbCache.set(`${type}:${targetId}`, { url, expiresAt: now + THUMB_TTL_MS });
+      }
+    }
+  }
+
+  return result;
 }
 
 app.get("/api/health", (req, res) => {
@@ -273,39 +300,36 @@ app.post("/api/check", async (req, res) => {
 
     const [profileRes, social, favRes, invCollectibles, hatCheck, awarded, bundleChecks] =
       await Promise.all([
-        fetchJson(`https://users.roblox.com/v1/users/${userId}`),
+        fetchJsonSafe(`https://users.roblox.com/v1/users/${userId}`, { retries: 1 }),
         getSocialCounts(userId),
-        fetchJson(`https://games.roblox.com/v2/users/${userId}/favorite/games?limit=20&sortOrder=Desc`),
-        fetchJson(`https://inventory.roblox.com/v1/users/${userId}/assets/collector/items?limit=100`),
-        fetchJson(`https://inventory.roblox.com/v1/users/${userId}/items/Asset/${CONFIG.verifiedHatAssetId}/is-owned`),
+        fetchJsonSafe(`https://games.roblox.com/v2/users/${userId}/favorite/games?limit=20&sortOrder=Desc`, { retries: 1 }),
+        fetchJsonSafe(`https://inventory.roblox.com/v1/users/${userId}/assets/collector/items?limit=100`, { retries: 1 }),
+        fetchJsonSafe(`https://inventory.roblox.com/v1/users/${userId}/items/Asset/${CONFIG.verifiedHatAssetId}/is-owned`, { retries: 1 }),
         awardBadgeMap(userId, allBadgeIds),
         Promise.all(
           Object.entries(CONFIG.specialBundles).map(async ([key, bundleId]) => {
-            const r = await fetchJson(
-              `https://inventory.roblox.com/v1/users/${userId}/items/Bundle/${bundleId}/is-owned`
+            const r = await fetchJsonSafe(
+              `https://inventory.roblox.com/v1/users/${userId}/items/Bundle/${bundleId}/is-owned`,
+              { retries: 1 }
             );
             return [key, r.ok && r.data === true];
           })
         ),
       ]);
 
-    const avatarRes = await fetchJson(
-      `https://thumbnails.roblox.com/v1/users/avatar-headshot?userIds=${userId}&size=150x150&format=Png&isCircular=false`
+    const avatarRes = await fetchJsonSafe(
+      `https://thumbnails.roblox.com/v1/users/avatar-headshot?userIds=${userId}&size=150x150&format=Png&isCircular=false`,
+      { retries: 2, baseDelay: 900 }
     );
     const avatarImage = avatarRes.data?.data?.[0]?.imageUrl || null;
 
-    const avatarFullRes = await fetchJson(
-  `https://avatar.roblox.com/v1/users/${userId}/avatar`
-);
-const wearing = await getWearingCached(userId);
+    const wearing = await getWearingCached(userId);
     const wearingIds = wearing.map((w) => w.id).filter(Boolean);
-const wearingThumbs = wearingIds.length
-  ? await getThumbnails("asset", wearingIds)
-  : {};
-const wearingWithThumb = wearing.map((w) => ({
-  ...w,
-  thumbnail: wearingThumbs[w.id] || null,
-}));
+    const wearingThumbs = wearingIds.length ? await getThumbnails("asset", wearingIds) : {};
+    const wearingWithThumb = wearing.map((w) => ({
+      ...w,
+      thumbnail: wearingThumbs[String(w.id)] || null,
+    }));
 
     const inventoryPrivate =
       (!invCollectibles.ok && invCollectibles.status === 403) ||
@@ -346,6 +370,7 @@ const wearingWithThumb = wearing.map((w) => ({
       ...parsed,
       userId,
       username: profileRes.data?.name || parsed.identifier,
+      displayName: profileRes.data?.displayName || profileRes.data?.name || parsed.identifier,
       createdAt: profileRes.data?.created || null,
       social,
       inventoryStatus: inventoryPrivate ? "private" : "public",
@@ -353,15 +378,17 @@ const wearingWithThumb = wearing.map((w) => ({
       wearing: wearingWithThumb,
       avatarImage,
       specialBoxes,
+      badgesStatus: awarded.forbidden ? "forbidden" : "ok",
+      badgeBlocked: awarded.forbidden,
       favoriteGames: favGames.map((g) => ({
         id: g.id,
         name: g.name,
-        thumbnail: gameThumbs[g.id] || null,
+        thumbnail: gameThumbs[String(g.id)] || null,
       })),
       limiteds: collectibles.map((c) => ({
         assetId: c.assetId,
         name: c.name,
-        thumbnail: assetThumbs[c.assetId] || null,
+        thumbnail: assetThumbs[String(c.assetId)] || null,
       })),
       badges: {
         fisch: {
