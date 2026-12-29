@@ -96,6 +96,103 @@ function parseLine(line, fallbackIp = null) {
   };
 }
 
+const ipGeoCache = new Map();
+const IP_GEO_TTL_MS = 6 * 60 * 60 * 1000;
+
+async function lookupIpGeo(ip) {
+  const clean = String(ip || "").trim();
+  if (!clean) {
+    return { ip: null, country: "Tidak diketahui", countryCode: "", city: "", region: "" };
+  }
+  if (clean === "127.0.0.1" || clean === "::1") {
+    return { ip: clean, country: "Lokal", countryCode: "LOCAL", city: "Localhost", region: "" };
+  }
+  const now = Date.now();
+  const cached = ipGeoCache.get(clean);
+  if (cached && cached.expiresAt > now) return cached.geo;
+
+  let geo = { ip: clean, country: "Tidak diketahui", countryCode: "", city: "", region: "" };
+  try {
+    const ctrl = new AbortController();
+    const tm = setTimeout(() => ctrl.abort(), 2500);
+    const res = await fetch(`https://ipwho.is/${encodeURIComponent(clean)}`, {
+      signal: ctrl.signal,
+      headers: { "User-Agent": "Mozilla/5.0", Accept: "application/json" },
+    });
+    clearTimeout(tm);
+    if (res.ok) {
+      const d = await res.json();
+      if (d && d.success !== false) {
+        geo = {
+          ip: clean,
+          country: d.country || "Tidak diketahui",
+          countryCode: d.country_code || "",
+          city: d.city || "",
+          region: d.region || "",
+        };
+      }
+    }
+  } catch {}
+
+  if (geo.country === "Tidak diketahui") {
+    try {
+      const ctrl = new AbortController();
+      const tm = setTimeout(() => ctrl.abort(), 2500);
+      const res = await fetch(`https://ipapi.co/${encodeURIComponent(clean)}/json/`, {
+        signal: ctrl.signal,
+        headers: { "User-Agent": "Mozilla/5.0", Accept: "application/json" },
+      });
+      clearTimeout(tm);
+      if (res.ok) {
+        const d = await res.json();
+        if (d && !d.error) {
+          geo = {
+            ip: clean,
+            country: d.country_name || "Tidak diketahui",
+            countryCode: d.country_code || "",
+            city: d.city || "",
+            region: d.region || "",
+          };
+        }
+      }
+    } catch {}
+  }
+
+  ipGeoCache.set(clean, { expiresAt: now + IP_GEO_TTL_MS, geo });
+  return geo;
+}
+
+function normalizeLimiteds(collectibles, wearingWithThumb) {
+  const map = new Map();
+  for (const c of collectibles || []) {
+    const aid = String(c?.assetId ?? c?.id ?? "").trim();
+    if (!aid) continue;
+    const rap = Number(c?.recentAveragePrice ?? c?.rap ?? 0) || 0;
+    map.set(aid, {
+      assetId: aid,
+      name: c?.name || `Limited #${aid}`,
+      rap,
+      serialNumber: c?.serialNumber ?? null,
+    });
+  }
+  for (const w of wearingWithThumb || []) {
+    const aid = String(w?.assetId ?? w?.id ?? "").trim();
+    if (!aid) continue;
+    const t = String(w?.assetType || "").toLowerCase();
+    if (t.includes("limited") || t.includes("collectible")) {
+      if (!map.has(aid)) {
+        map.set(aid, {
+          assetId: aid,
+          name: w?.name || `Limited #${aid}`,
+          rap: 0,
+          serialNumber: null,
+        });
+      }
+    }
+  }
+  return [...map.values()];
+}
+
 const avatarCache = new Map(); // userId -> { expiresAt, assets, staleUntil }
 const thumbCache = new Map(); // key -> { expiresAt, url }
 const badgeCache = new Map(); // userId -> { expiresAt, staleUntil, payload }
@@ -557,6 +654,25 @@ app.post("/api/check", async (req, res) => {
         adoptMeCount,
       },
     });
+  }
+
+  const uniqueIps = [...new Set(results.map((x) => x.ip).filter(Boolean))];
+  const geoEntries = await Promise.all(
+    uniqueIps.map(async (ip) => [ip, await lookupIpGeo(ip)])
+  );
+  const geoByIp = Object.fromEntries(geoEntries);
+  for (const item of results) {
+    if (!item.ip) {
+      item.ipGeo = { ip: null, country: "Tidak diketahui", city: "", region: "" };
+      item.country = "Tidak diketahui";
+      item.rap = Number(item.rap || 0);
+      continue;
+    }
+    const g = geoByIp[item.ip] || { ip: item.ip, country: "Tidak diketahui", city: "", region: "" };
+    item.ipGeo = g;
+    item.country = g.country;
+    const lims = Array.isArray(item.limiteds) ? item.limiteds : [];
+    item.rap = lims.reduce((s, x) => s + (Number(x.rap) || 0), 0);
   }
 
   res.json({ ok: true, count: results.length, results });
