@@ -203,6 +203,20 @@ app.post("/api/check", async (req, res) => {
         ),
       ]);
 
+    const avatarRes = await fetchJson(
+      `https://thumbnails.roblox.com/v1/users/avatar-headshot?userIds=${userId}&size=150x150&format=Png&isCircular=false`
+    );
+    const avatarImage = avatarRes.data?.data?.[0]?.imageUrl || null;
+
+    const avatarFullRes = await fetchJson(
+      `https://avatar.roblox.com/v1/users/${userId}/avatar`
+    );
+    const wearing = (avatarFullRes.data?.assets || []).map(a => ({
+      id: a.id,
+      name: a.name || `Asset ${a.id}`,
+      assetType: a.assetType?.name || "",
+    }));
+
     const inventoryPrivate =
       (!invCollectibles.ok && invCollectibles.status === 403) ||
       (!hatCheck.ok && hatCheck.status === 403);
@@ -246,6 +260,8 @@ app.post("/api/check", async (req, res) => {
       social,
       inventoryStatus: inventoryPrivate ? "private" : "public",
       statusCheck,
+      wearing,
+      avatarimage,
       specialBoxes,
       favoriteGames: favGames.map((g) => ({
         id: g.id,
