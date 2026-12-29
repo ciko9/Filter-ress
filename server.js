@@ -295,13 +295,9 @@ app.post("/api/check", async (req, res) => {
     const avatarImage = avatarRes.data?.data?.[0]?.imageUrl || null;
 
     const avatarFullRes = await fetchJson(
-      `https://avatar.roblox.com/v1/users/${userId}/avatar`
-    );
-    const wearing = await getWearingCached(userId);({
-      id: a.id,
-      name: a.name || `Asset ${a.id}`,
-      assetType: a.assetType?.name || "",
-    }));
+  `https://avatar.roblox.com/v1/users/${userId}/avatar`
+);
+const wearing = await getWearingCached(userId);
 
     const inventoryPrivate =
       (!invCollectibles.ok && invCollectibles.status === 403) ||
