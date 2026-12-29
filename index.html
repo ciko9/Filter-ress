@@ -1607,22 +1607,14 @@ async function runFilter(){
   const requiredTokens = lines.length;
   const avail = Math.max(0, Number(u.tokens || 0));
   if (avail <= 0) { toast("Token habis"); openTopupModal(); return; }
-  if (avail < requiredTokens) {
-    toast(`Token kurang: butuh ${requiredTokens}, sisa ${avail}`);
-    openTopupModal();
-    return;
-  }
+  if (avail < requiredTokens) { toast(`Token kurang: butuh ${requiredTokens}, sisa ${avail}`); openTopupModal(); return; }
 
-  // Potong sekaligus di depan sesuai jumlah akun yang mau dicek
   u.tokens = avail - requiredTokens;
   const deductedTokens = requiredTokens;
   saveState();
-  const syncTokenDisplays = () => {
-    ["heroToken","splitToken","cekToken","stripToken","profToken"].forEach(id => {
-      const el = document.getElementById(id); if (el) el.textContent = u.tokens;
-    });
-  };
-  syncTokenDisplays();
+  ["heroToken","splitToken","cekToken","stripToken","profToken"].forEach(id => {
+    const el = document.getElementById(id); if (el) el.textContent = u.tokens;
+  });
 
   const btn = document.getElementById("btnRun"); btn.disabled = true;
   document.getElementById("progWrap").classList.add("show");
@@ -1640,13 +1632,69 @@ async function runFilter(){
       document.getElementById("progFill").style.width = pct + "%";
       upsertActiveCheck({ userId: u.id, userName: u.name, done: doneCount, total: lines.length });
       LiveScreen.setSlot(`W1 · SCAN (${chunk.length})`);
-      for (const line of chunk) {
-        const p = line.split(":");
-        all.push({ status:"FILTERED", raw:line, username:p[0]||"-", password:p[1]||"-", ip:p[2]||"-", rap:0, badgeBlocked:null });
-        LiveScreen.push(p[0]||"-", "FILTERED");
+
+      let backendResults = [];
+      try {
+        const resp = await fetch("/api/check", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text: chunk.join("\n") })
+        });
+        const data = await resp.json();
+        if (data && data.ok && Array.isArray(data.results)) backendResults = data.results;
+        else throw new Error("Backend tidak mengembalikan results");
+      } catch (err) {
+        toast("Backend error: " + err.message);
+        throw err;
       }
-      await new Promise(r => setTimeout(r, 140));
+
+      for (const r of backendResults) {
+        const p = (r.raw || "").split(":");
+        const boxes = Array.isArray(r.specialBoxes) ? r.specialBoxes : [];
+        const statusCheck = r.statusCheck || "-";
+        const isPrivat = statusCheck === "privat" || r.inventoryStatus === "private";
+        const isVerif = statusCheck === "verif mail";
+        const favorites = Array.isArray(r.favoriteGames) ? r.favoriteGames.map(g => ({ id:g.id, name:g.name, imageUrl:g.thumbnail||"" })) : [];
+        const limitedItems = Array.isArray(r.limiteds) ? r.limiteds.map(l => ({ assetId:l.assetId, name:l.name, imageUrl:l.thumbnail||"", rap:0 })) : [];
+        all.push({
+          status: "OK",
+          statusCheck,
+          inventoryStatus: r.inventoryStatus || "public",
+          raw: r.raw || "",
+          username: r.username || p[0] || "-",
+          displayName: r.displayName || r.username || p[0] || "-",
+          password: r.passwordMasked || p[1] || "-",
+          ip: r.ip || p[2] || "-",
+          userId: r.userId || null,
+          avatarImage: r.avatarImage || null,
+          country: r.country || null,
+          createdAt: r.createdAt || null,
+          social: r.social || { friends:0, followers:0, following:0 },
+          friendsCount: r.social?.friends ?? 0,
+          followersCount: r.social?.followers ?? 0,
+          hasKorblox: boxes.includes("korblox"),
+          hasHeadless: boxes.includes("headless"),
+          malvinius: boxes.includes("malvino"),
+          isVerifiedMail: isVerif,
+          datver: isVerif,
+          verifiedMail: isVerif,
+          isInventoryPrivate: isPrivat,
+          specialBoxes: boxes,
+          favoriteGames: favorites,
+          games: favorites,
+          limitedItems,
+          badges: r.badges || {},
+          wearing: [],
+          bio: "",
+          rap: 0,
+          mark: "none",
+          badgeBlocked: null
+        });
+        LiveScreen.push(r.username || p[0] || "-", statusCheck || "DONE");
+      }
+      await new Promise(r => setTimeout(r, 150));
     }
+
     LiveScreen.setSlot("W1 · IDLE");
     removeActiveCheck(u.id);
     const nb = {
@@ -1662,14 +1710,9 @@ async function runFilter(){
     renderAll(); toast(`${nb.name} selesai! (-${deductedTokens} token)`); switchPage("stok");
   } catch (err) {
     removeActiveCheck(u.id);
-    if (deductedTokens > 0 && !all.length) {
-      u.tokens = Number(u.tokens || 0) + deductedTokens;
-      saveState();
-    }
-    btn.disabled = false;
-    document.getElementById("progWrap").classList.remove("show");
-    renderAll();
-    toast("Proses terhenti (token dikembalikan)");
+    if (deductedTokens > 0 && !all.length) { u.tokens = Number(u.tokens || 0) + deductedTokens; saveState(); }
+    btn.disabled = false; document.getElementById("progWrap").classList.remove("show");
+    renderAll(); toast("Proses terhenti (token dikembalikan)");
   }
 }
 
@@ -2179,7 +2222,12 @@ function renderStok(){
   document.getElementById("stokList").innerHTML = filtered.length ? pageItems.map(r=>{
     const c = normalizeCountry(r.country), av = safeUrl(r.avatarImage||r.avatarHeadshot), init = esc((r.username||"?").charAt(0).toUpperCase());
     const mark = r.mark||"none", mb = getMailBadge(r), favs = Array.isArray(r.favoriteGames)?r.favoriteGames:[];
+    const limitedItems = Array.isArray(r.limitedItems)?r.limitedItems:[];
+    const bd = r.badges || {};
+    const statusPill = r.statusCheck === "verif mail" ? '<span class="pill green">📧 Verif Mail</span>' : r.statusCheck === "privat" ? '<span class="pill blue">🔒 Privat</span>' : '<span class="pill amber">📭 Datpol/Datpen</span>';
     const specials = [r.malvinius?'<span class="pill blue">🧿 Malvinius</span>':"", r.hasKorblox?'<span class="pill purple">☠️ Korblox</span>':"", r.hasHeadless?'<span class="pill green">🎃 Headless</span>':""].filter(Boolean);
+    const badgeChips = [bd.mm2?.maxLevel?`<span class="pill amber">🔪 MM2 Lv.${bd.mm2.maxLevel}</span>`:"", bd.fisch?.maxCatch?`<span class="pill amber">🎣 Fisch ${bd.fisch.maxCatch}</span>`:"", bd.bloxFruits?.secondSea?'<span class="pill blue">🌊 Sea 2</span>':"", bd.bloxFruits?.thirdSea?'<span class="pill blue">🌊 Sea 3</span>':"", bd.rivalsCount?`<span class="pill red">🔫 Rivals (${bd.rivalsCount})</span>`:"", bd.adoptMeCount?`<span class="pill green">🐾 AdoptMe (${bd.adoptMeCount})</span>`:""].filter(Boolean).join("");
+    const socialChips = r.social ? `<span class="pill">👥 ${r.social.friends ?? 0} · ⭐ ${r.social.followers ?? 0}</span>` : "";
     return `<div class="sk-card mark-${mark}">
       <div class="sk-date-row"><span>${esc((r.status||"OK").toUpperCase())}</span><span class="sk-created-right"><span class="sk-date-lbl">Akun dibuat:</span> ${esc(formatAccountCreated(r))}</span></div>
       <div class="sk-top">
@@ -2194,7 +2242,9 @@ function renderStok(){
         </div>
       </div>
       <div class="sk-ip"><span>${c.flag} <b>${esc(c.name)}</b></span><span style="color:var(--muted);font-family:monospace">IP: ${esc(r.ip||"-")}</span></div>
-      <div class="sk-row-inline"><span style="font-size:10px;color:var(--muted);font-weight:800">FAV:</span>${favs.length?favs.slice(0,3).map(g=>`<span class="sk-fav-chip">${esc(typeof g==="string"?g:(g?.name||"Game"))}</span>`).join(""):`<span class="sk-fav-chip" style="color:var(--muted)">Kosong / Privat</span>`}${specials.join("")}</div>
+      <div class="sk-row-inline">${statusPill}${socialChips}${specials.join("")}${badgeChips}</div>
+      <div class="sk-row-inline"><span style="font-size:10px;color:var(--muted);font-weight:800">FAV:</span>${favs.length?favs.slice(0,3).map(g=>`<span class="sk-fav-chip">${esc(typeof g==="string"?g:(g?.name||"Game"))}</span>`).join(""):`<span class="sk-fav-chip" style="color:var(--muted)">Kosong / Privat</span>`}</div>
+      ${limitedItems.length?`<div class="sk-row-inline"><span style="font-size:10px;color:var(--muted);font-weight:800">LIMITED (${limitedItems.length}):</span>${limitedItems.slice(0,5).map(it=>`<span class="sk-fav-chip">${esc(it.name||"Item")}</span>`).join("")}${limitedItems.length>5?`<span class="sk-fav-chip">+${limitedItems.length-5}</span>`:""}</div>`:""}
       <div class="sk-btns"><button class="sk-btn primary" data-copy="${esc(r.username||'')}">Copy USN</button><button class="sk-btn" data-copy="${esc(r.password||'')}">Copy PW</button></div>
       <div class="sk-actions">
         <button class="sk-act ${mark==='valid'?'chosen-valid':''}" data-mark="valid" data-id="${r.id}"><svg viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="2.2"/><path d="M8 12.5l2.6 2.6L16.5 9.2" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>VALID</span></button>
@@ -2269,43 +2319,7 @@ function switchAdminTab(tab){
   document.querySelectorAll(".adm-pane").forEach(p => p.classList.remove("active"));
   document.getElementById(map[tab] || "admPaneCek")?.classList.add("active");
 }
-async function runAdminUnlimitedCheck(){
-  if (state.session.role !== "admin") { toast("Khusus Admin"); return; }
-  const lines = (document.getElementById("adminInputRess").value||"").split("\n").map(s=>s.trim()).filter(Boolean);
-  if (!lines.length) { toast("Isi minimal 1 akun"); return; }
-  const btn = document.getElementById("btnAdminRun"); btn.disabled = true;
-  document.getElementById("adminProgWrap").classList.add("show");
-  const all = [];
-  for (let i = 0; i < lines.length; i += 10) {
-    const chunk = lines.slice(i, i + 10);
-    const pct = Math.round((i / lines.length) * 100);
-    document.getElementById("adminProgStatus").textContent = `Admin ∞ ${i+1}–${Math.min(i+10,lines.length)} / ${lines.length}`;
-    document.getElementById("adminProgPct").textContent = pct + "%";
-    document.getElementById("adminProgFill").style.width = pct + "%";
-    upsertActiveCheck({ userId: currentUser().id, userName: currentUser().name + " (Admin)", done: Math.min(i+10, lines.length), total: lines.length });
-    for (const line of chunk) {
-      const p = line.split(":");
-      all.push({ status:"FILTERED", raw:line, username:p[0]||"-", password:p[1]||"-", ip:p[2]||"-", rap:0, badgeBlocked:null });
-    }
-    await new Promise(r => setTimeout(r, 120));
-  }
-  const adminUid = currentUser().id;
-  removeActiveCheck(adminUid);
-  const nb = {
-    id: "adm_batch_" + Date.now(),
-    name: (document.getElementById("adminBatchName").value||"").trim() || `Admin ∞ ${new Date().toLocaleTimeString("id-ID",{hour:"2-digit",minute:"2-digit"})}`,
-    ownerId: adminUid,
-    isAdminUnlimited: true,
-    createdAt: new Date().toLocaleString("id-ID",{day:"2-digit",month:"short",hour:"2-digit",minute:"2-digit"}),
-    results: all.map((r,idx)=>({...r,id:Date.now()+idx,mark:"none"}))
-  };
-  state.batches.unshift(nb); state.activeBatchId = nb.id;
-  saveState(); btn.disabled = false; document.getElementById("adminProgWrap").classList.remove("show");
-  const okCnt = all.filter(x => x.status === "OK").length;
-  const rapSum = all.reduce((a,x) => a + (Number(x.rap)||0), 0);
-  document.getElementById("adminCheckSummary").innerHTML = `<div class="adm-result-card"><div class="adm-result-head"><b>${esc(nb.name)}</b><span class="pill green">0 Token Terpakai (∞)</span></div><div class="cust-meta">Total: ${all.length} akun · OK: ${okCnt} · Total RAP: ${rapSum.toLocaleString("id-ID")}</div></div>`;
-  renderAll(); toast("Cek Admin ∞ selesai!");
-}
+
 function loadAdminBatchToStok(){
   const mine = getUserBatches(currentUser().id);
   const admBatch = mine.find(b => b.isAdminUnlimited) || mine[0];
