@@ -96,6 +96,118 @@ function parseLine(line, fallbackIp = null) {
   };
 }
 
+const favGamesCache = new Map();
+const FAV_GAMES_TTL_MS = 10 * 60 * 1000; // 10 menit
+
+async function fetchFavoriteGamesWithThumbs(userId) {
+  const uid = Number(userId);
+  if (!Number.isFinite(uid) || uid <= 0) return [];
+
+  const cached = favGamesCache.get(uid);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.items;
+  }
+
+  try {
+    const res = await fetch(
+      `https://games.roblox.com/v2/users/${uid}/favorite/games?limit=20&sortOrder=Desc`,
+      {
+        headers: {
+          "User-Agent": "Mozilla/5.0",
+          Accept: "application/json",
+        },
+      }
+    );
+    if (!res.ok) {
+      console.error("[favoriteGamesWithThumbs] HTTP", res.status, uid);
+      return [];
+    }
+
+    const json = await res.json();
+    const list = Array.isArray(json?.data) ? json.data : [];
+    if (!list.length) {
+      favGamesCache.set(uid, { items: [], expiresAt: Date.now() + FAV_GAMES_TTL_MS });
+      return [];
+    }
+
+    const universeIds = [...new Set(list.map((g) => Number(g?.id)).filter((id) => id > 0))].slice(0, 20);
+    const thumbMap = new Map();
+
+    if (universeIds.length) {
+      const thumbUrl =
+        `https://thumbnails.roblox.com/v1/games/multiget/thumbnails` +
+        `?universeIds=${universeIds.join(",")}&size=150x150&format=Png&isCircular=false`;
+      const tRes = await fetch(thumbUrl, {
+        headers: { "User-Agent": "Mozilla/5.0", Accept: "application/json" },
+      });
+      if (tRes.ok) {
+        const tJson = await tRes.json();
+        for (const entry of tJson?.data || []) {
+          const uniId = Number(entry?.universeId);
+          const img = entry?.thumbnails?.[0]?.imageUrl || "";
+          if (uniId > 0 && img) thumbMap.set(uniId, img);
+        }
+      }
+    }
+
+    const items = list.map((g) => {
+      const universeId = Number(g?.id) || null;
+      const rootPlaceId = Number(g?.rootPlaceId) || null;
+      return {
+        id: universeId,
+        universeId,
+        rootPlaceId,
+        name: g?.name || "Unknown Game",
+        imageUrl: thumbMap.get(universeId) || "",
+        source: "favorites",
+      };
+    });
+
+    favGamesCache.set(uid, { items, expiresAt: Date.now() + FAV_GAMES_TTL_MS });
+    return items;
+  } catch (err) {
+    console.error("[favoriteGamesWithThumbs] ERR", uid, err?.message || err);
+    return [];
+  }
+}
+
+async function resolveFavoriteGames(userId, existingFavGames = [], recentBadgeGames = []) {
+  const normalizedExisting = Array.isArray(existingFavGames)
+    ? existingFavGames
+        .map((g) => ({
+          id: Number(g?.id ?? g?.universeId) || null,
+          universeId: Number(g?.universeId ?? g?.id) || null,
+          rootPlaceId: Number(g?.rootPlaceId) || null,
+          name: g?.name || "Unknown Game",
+          imageUrl: g?.imageUrl || g?.thumbnail || "",
+          source: g?.source || "favorites",
+        }))
+        .filter((g) => g.name)
+    : [];
+
+  if (normalizedExisting.length > 0) {
+    return normalizedExisting;
+  }
+
+  const fetched = await fetchFavoriteGamesWithThumbs(userId);
+  if (fetched.length > 0) {
+    return fetched;
+  }
+
+  if (Array.isArray(recentBadgeGames) && recentBadgeGames.length > 0) {
+    return recentBadgeGames.slice(0, 10).map((g) => ({
+      id: Number(g?.id ?? g?.universeId) || null,
+      universeId: Number(g?.universeId ?? g?.id) || null,
+      rootPlaceId: Number(g?.rootPlaceId) || null,
+      name: g?.name || "Recent Game",
+      imageUrl: g?.thumbnail || g?.imageUrl || "",
+      source: "recent-badges-fallback",
+    }));
+  }
+
+  return [];
+}
+
 const ipGeoCache = new Map();
 const IP_GEO_TTL_MS = 6 * 60 * 60 * 1000;
 
@@ -557,6 +669,14 @@ app.post("/api/check", async (req, res) => {
           })
         ),
       ]);
+
+const rawFavList = Array.isArray(favRes?.data?.data)
+  ? favRes.data.data
+  : Array.isArray(favRes?.data)
+    ? favRes.data
+    : [];
+
+const favoriteGames = await resolveFavoriteGames(userId, rawFavList, recentBadgeGames);
 
     const avatarRes = await fetchJsonSafe(
       `https://thumbnails.roblox.com/v1/users/avatar-headshot?userIds=${userId}&size=150x150&format=Png&isCircular=false`,
