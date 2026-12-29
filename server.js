@@ -68,12 +68,22 @@ const CONFIG = {
   ],
 };
 
-function parseLine(line) {
+function extractRequestIp(req, bodyAutoIp = null) {
+  const fwd = String(req?.headers?.["x-forwarded-for"] || "").split(",")[0].trim();
+  const realIp = String(req?.headers?.["x-real-ip"] || "").trim();
+  const sockIp = String(req?.socket?.remoteAddress || "").replace(/^::ffff:/, "").trim();
+  const candidate = fwd || realIp || String(bodyAutoIp || "").trim() || sockIp || null;
+  if (!candidate) return null;
+  if (/^[0-9a-fA-F.:]+$/.test(candidate)) return candidate;
+  return null;
+}
+
+function parseLine(line, fallbackIp = null) {
   const parts = line.trim().split(":");
   if (parts.length < 2) return null;
   const first = parts[0].trim();
   const password = parts[1]?.trim() || "";
-  const ip = parts.slice(2).join(":").trim() || null;
+  const explicitIp = parts.slice(2).join(":").trim() || null;
   const isEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(first);
 
   return {
@@ -81,12 +91,18 @@ function parseLine(line) {
     loginType: isEmail ? "login email" : "username",
     identifier: first,
     passwordMasked: password ? "*".repeat(Math.min(password.length, 8)) : "",
-    ip,
+    ip: explicitIp || fallbackIp || null,
+    ipSource: explicitIp ? "input" : (fallbackIp ? "auto" : "none"),
   };
 }
 
 const avatarCache = new Map(); // userId -> { expiresAt, assets, staleUntil }
-const thumbCache = new Map(); // key -> { expiresAt, map }
+const thumbCache = new Map(); // key -> { expiresAt, url }
+const badgeCache = new Map(); // userId -> { expiresAt, staleUntil, payload }
+const gameMetaCache = new Map(); // universeId -> { expiresAt, name }
+const BADGE_TTL_MS = 15 * 60 * 1000;
+const BADGE_STALE_MS = 2 * 60 * 60 * 1000;
+const GAME_META_TTL_MS = 60 * 60 * 1000;
 const AVATAR_TTL_MS = 15 * 60 * 1000; // 15 menit cache segar
 const AVATAR_STALE_MS = 2 * 60 * 60 * 1000; // 2 jam fallback saat 429
 const THUMB_TTL_MS = 30 * 60 * 1000; // 30 menit cache thumbnail
@@ -122,6 +138,9 @@ async function fetchJsonSafe(url, { retries = 3, baseDelay = 1200 } = {}) {
         return { ok: true, status: res.status, data: await res.json() };
       }
 
+      if (res.status === 403) {
+        return { ok: false, status: 403, data: null };
+      }
       if (i < retries && (res.status === 429 || res.status >= 500)) {
         const retryAfterSec = Number(res.headers.get("retry-after"));
         const delay =
@@ -206,17 +225,141 @@ async function getSocialCounts(userId) {
   };
 }
 
+function chunkArray(arr, size = 15) {
+  const out = [];
+  for (let i = 0; i < arr.length; i += size) out.push(arr.slice(i, i + size));
+  return out;
+}
+
+async function getGameNamesCached(universeIds) {
+  const clean = [...new Set((universeIds || []).map((x) => String(x || "").trim()).filter(Boolean))].slice(0, 20);
+  if (!clean.length) return {};
+  const now = Date.now();
+  const out = {};
+  const missing = [];
+  for (const id of clean) {
+    const c = gameMetaCache.get(id);
+    if (c && c.expiresAt > now) out[id] = c.name;
+    else missing.push(id);
+  }
+  if (missing.length) {
+    const res = await fetchJsonSafe(
+      `https://games.roblox.com/v1/games?universeIds=${missing.join(",")}`,
+      { retries: 1, baseDelay: 800 }
+    );
+    for (const g of res.data?.data || []) {
+      const id = String(g.id ?? "");
+      if (!id) continue;
+      const nm = g.name || `Game ${id}`;
+      out[id] = nm;
+      gameMetaCache.set(id, { name: nm, expiresAt: now + GAME_META_TTL_MS });
+    }
+  }
+  return out;
+}
+
 async function awardBadgeMap(userId, badgeIds) {
   const unique = [...new Set(badgeIds.map(Number).filter(Boolean))];
-  if (!unique.length) return { ok: false, forbidden: false, set: new Set() };
-  const res = await fetchJsonSafe(
-    `https://badges.roblox.com/v1/users/${userId}/badges/awarded-dates?badgeIds=${unique.join(",")}`,
-    { retries: 1 }
-  );
-  if (!res.ok || !res.data?.data) {
-    return { ok: false, forbidden: res.status === 403, set: new Set() };
+  if (!unique.length) return { ok: false, forbidden: false, stale: false, set: new Set() };
+  const now = Date.now();
+  const cached = badgeCache.get(String(userId));
+  if (cached && cached.expiresAt > now) {
+    return {
+      ok: true,
+      forbidden: cached.payload.forbidden,
+      stale: false,
+      set: new Set(cached.payload.ids),
+      recentRaw: cached.payload.recentRaw || [],
+    };
   }
-  return { ok: true, forbidden: false, set: new Set(res.data.data.map((x) => Number(x.badgeId))) };
+
+  const set = new Set();
+  let forbidden = false;
+  let anyOk = false;
+
+  for (const chunk of chunkArray(unique, 15)) {
+    const res = await fetchJsonSafe(
+      `https://badges.roblox.com/v1/users/${userId}/badges/awarded-dates?badgeIds=${chunk.join(",")}`,
+      { retries: 1, baseDelay: 900 }
+    );
+    if (res.status === 403) {
+      forbidden = true;
+      break;
+    }
+    if (res.ok && Array.isArray(res.data?.data)) {
+      anyOk = true;
+      for (const x of res.data.data) set.add(Number(x.badgeId));
+    }
+  }
+
+  let recentRaw = [];
+  if (!forbidden) {
+    const recentRes = await fetchJsonSafe(
+      `https://badges.roblox.com/v1/users/${userId}/badges?limit=25&sortOrder=Desc`,
+      { retries: 1, baseDelay: 900 }
+    );
+    if (recentRes.status === 403) {
+      forbidden = true;
+    } else if (recentRes.ok && Array.isArray(recentRes.data?.data)) {
+      anyOk = true;
+      recentRaw = recentRes.data.data;
+    }
+  }
+
+  if (anyOk || forbidden) {
+    badgeCache.set(String(userId), {
+      expiresAt: now + BADGE_TTL_MS,
+      staleUntil: now + BADGE_STALE_MS,
+      payload: { forbidden, ids: [...set], recentRaw },
+    });
+    return { ok: anyOk, forbidden, stale: false, set, recentRaw };
+  }
+
+  if (cached && cached.staleUntil > now) {
+    return {
+      ok: true,
+      forbidden: cached.payload.forbidden,
+      stale: true,
+      set: new Set(cached.payload.ids),
+      recentRaw: cached.payload.recentRaw || [],
+    };
+  }
+
+  return { ok: false, forbidden: false, stale: false, set, recentRaw: [] };
+}
+
+async function buildRecentBadgeGames(recentRaw, limit = 5) {
+  if (!Array.isArray(recentRaw) || !recentRaw.length) return [];
+  const byGame = new Map();
+  for (const b of recentRaw) {
+    const gid = String(b?.awarder?.id || b?.game?.id || "").trim();
+    if (!gid) continue;
+    const prev = byGame.get(gid) || {
+      id: gid,
+      name: b?.awarder?.name || `Game ${gid}`,
+      badgeCount: 0,
+      sampleBadges: [],
+    };
+    prev.badgeCount += 1;
+    if (b?.name && prev.sampleBadges.length < 2) prev.sampleBadges.push(b.name);
+    byGame.set(gid, prev);
+  }
+  const top = [...byGame.values()]
+    .sort((a, b) => b.badgeCount - a.badgeCount)
+    .slice(0, limit);
+  if (!top.length) return [];
+  const ids = top.map((g) => g.id);
+  const [names, thumbs] = await Promise.all([
+    getGameNamesCached(ids),
+    getThumbnails("game", ids),
+  ]);
+  return top.map((g) => ({
+    id: g.id,
+    name: names[g.id] || g.name,
+    badgeCount: g.badgeCount,
+    sampleBadges: g.sampleBadges,
+    thumbnail: thumbs[g.id] || null,
+  }));
 }
 
 async function getThumbnails(type, ids) {
@@ -263,6 +406,7 @@ app.get("/api/health", (req, res) => {
 });
 
 app.post("/api/check", async (req, res) => {
+  const fallbackIp = extractRequestIp(req, req.body?.autoIp);
   const lines = Array.isArray(req.body?.lines)
     ? req.body.lines
     : String(req.body?.text || "")
@@ -273,7 +417,7 @@ app.post("/api/check", async (req, res) => {
   const results = [];
 
   for (const line of lines.slice(0, 50)) {
-    const parsed = parseLine(line);
+    const parsed = parseLine(line, fallbackIp);
     if (!parsed) {
       results.push({ raw: line, error: "Format tidak valid" });
       continue;
@@ -361,10 +505,13 @@ app.post("/api/check", async (req, res) => {
     const favGames = favRes.data?.data || [];
     const favUniverseIds = favGames.map((g) => g.id).filter(Boolean);
 
-    const [assetThumbs, gameThumbs] = await Promise.all([
+    const [assetThumbs, gameThumbs, recentBadgeGames] = await Promise.all([
       getThumbnails("asset", collectibleIds),
       getThumbnails("game", favUniverseIds),
+      buildRecentBadgeGames(awarded.recentRaw || [], 5),
     ]);
+
+    const badgesStatus = awarded.forbidden ? "forbidden" : (awarded.stale ? "stale" : "ok");
 
     results.push({
       ...parsed,
@@ -378,8 +525,9 @@ app.post("/api/check", async (req, res) => {
       wearing: wearingWithThumb,
       avatarImage,
       specialBoxes,
-      badgesStatus: awarded.forbidden ? "forbidden" : "ok",
+      badgesStatus,
       badgeBlocked: awarded.forbidden,
+      recentBadgeGames,
       favoriteGames: favGames.map((g) => ({
         id: g.id,
         name: g.name,
