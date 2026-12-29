@@ -350,7 +350,7 @@ const wearingWithThumb = wearing.map((w) => ({
       social,
       inventoryStatus: inventoryPrivate ? "private" : "public",
       statusCheck,
-      wearing: wearingWithTumb,
+      wearing: wearingWithThumb,
       avatarImage,
       specialBoxes,
       favoriteGames: favGames.map((g) => ({
