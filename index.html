@@ -327,6 +327,8 @@
   .d-fav-card img{width:100%;height:74px;object-fit:cover;display:block}
   .d-fav-card .nm{padding:8px;font-size:10px;font-weight:700}
   .d-empty{font-size:12px;color:#a07a86;font-style:italic}
+.d-fav-card .thumb-fb,.d-item-card .thumb-fb{width:100%;height:74px;display:flex;align-items:center;justify-content:center;background:#140a0f;color:#a07a86;font-size:10px;font-weight:800;border-radius:8px}
+  .badge-403-note{background:rgba(245,158,11,.12);border:1px solid rgba(245,158,11,.35);color:#fde68a;border-radius:12px;padding:10px 12px;font-size:11px;font-weight:700}
 
 
   /* Admin Studio Upgrade */
@@ -1684,6 +1686,7 @@ async function runFilter(){
           games: favorites,
           limitedItems,
           badges: r.badges || {},
+          badgesStatus: r.badgesStatus || (r.badgeBlocked ? "forbidden" : "ok"),
           wearing: Array.isArray(r.wearing) ? r.wearing : [],
           bio: "",
           rap: 0,
@@ -2266,18 +2269,29 @@ function openDetail(id){
   const init = esc((r.username||"?").charAt(0).toUpperCase()), av = safeUrl(r.avatarImage||r.avatarHeadshot);
   const wearing = Array.isArray(r.wearing)?r.wearing:[], favs = Array.isArray(r.favoriteGames)?r.favoriteGames:[], limited = Array.isArray(r.limitedItems)?r.limitedItems:[];
   const mb = getMailBadge(r);
+  const bd = r.badges || {};
+  const badgeBlocked = r.badgesStatus === "forbidden" || r.badgeBlocked === true || normalizeBadgeBlocked(r) === true;
+  const badgeChips = [
+    bd.mm2?.maxLevel ? `<span class="pill amber">🔪 MM2 Lv.${esc(bd.mm2.maxLevel)}</span>` : "",
+    bd.fisch?.maxCatch ? `<span class="pill amber">🎣 Fisch ${esc(bd.fisch.maxCatch)}</span>` : "",
+    bd.bloxFruits?.secondSea ? `<span class="pill blue">🌊 Sea 2</span>` : "",
+    bd.bloxFruits?.thirdSea ? `<span class="pill blue">🌊 Sea 3</span>` : "",
+    bd.rivalsCount ? `<span class="pill red">🔫 Rivals (${esc(bd.rivalsCount)})</span>` : "",
+    bd.adoptMeCount ? `<span class="pill green">🐾 AdoptMe (${esc(bd.adoptMeCount)})</span>` : ""
+  ].filter(Boolean).join("");
   document.getElementById("detailBox").innerHTML = `
-    <button class="detail-close" onclick="closeDetail()">✕</button>
+    <button type="button" class="detail-close" onclick="closeDetail()">✕</button>
     <div class="detail-av-row">
       <div class="detail-av-wrap">${(av||r.userId)?`<img src="${av||avatarThumbApiUrl(r.userId)}" data-retry="0" data-kind="avatar" data-id="${esc(r.userId||'')}" onerror="handleImgError(this,'','avatar','${esc(r.userId||'')}')">`:""}<div class="detail-av-fb img-fb" style="${(av||r.userId)?'display:none':''}">${init}</div></div>
       <div><div class="detail-name">${esc(r.displayName||r.username)}</div><div class="detail-handle">@${esc(r.username)} • ID: ${esc(r.userId||"-")}</div><div class="detail-badges"><span class="d-badge ${r.isBanned?'banned':'active'}">${r.isBanned?'Banned':'Aktif'}</span><span class="d-badge date">${mb.htmlSafe?mb.txt:esc(mb.txt)}${mb.proof ? ` · ${esc(mb.proof)}` : ""}</span><span class="d-badge date">Dibuat: ${esc(formatAccountCreated(r))}</span></div></div>
     </div>
-    <button class="detail-copy-btn" data-copy="${esc(`${r.username||""}:${r.password||""}:${r.ip||""}`)}">SALIN USN:PASS:IP</button>
+    <button type="button" class="detail-copy-btn" data-copy="${esc(`${r.username||""}:${r.password||""}:${r.ip||""}`)}">SALIN USN:PASS:IP</button>
     <div class="detail-stats"><div class="d-stat"><div class="lbl">Teman</div><div class="val">${esc(r.friendsCount??"-")}</div></div><div class="d-stat"><div class="lbl">Followers</div><div class="val">${esc(r.followersCount??"-")}</div></div><div class="d-stat"><div class="lbl">RAP</div><div class="val">${Number(r.rap||0).toLocaleString("id-ID")}</div></div></div>
     <div class="d-section"><div class="d-sec-title">BIO</div><div class="d-bio">${r.bio?esc(r.bio):"(Tidak ada bio)"}</div></div>
-    <div class="d-section"><div class="d-sec-title">SEDANG DIPAKAI</div><div class="d-scroll">${wearing.length?wearing.map(a=>`<div class="d-item-card"><div class="nm">${esc(a.name||a.id||"Asset")}</div></div>`).join(""):`<div class="d-empty">Kosong</div>`}</div></div>
-    <div class="d-section"><div class="d-sec-title">GAME FAVORIT</div><div class="d-scroll">${favs.length?favs.map(g=>`<div class="d-fav-card"><div class="nm">${esc(typeof g==="string"?g:(g?.name||"Game"))}</div></div>`).join(""):`<div class="d-empty">Kosong</div>`}</div></div>
-    <div class="d-section"><div class="d-sec-title">ITEM LIMITED (${limited.length})</div><div class="d-scroll">${limited.length?limited.map(it=>`<div class="d-item-card"><div class="nm">${esc(it.name||"Limited")}</div><div class="rap">${Number(it.rap||0).toLocaleString("id-ID")} R$</div></div>`).join(""):`<div class="d-empty">Kosong</div>`}</div></div>`;
+    <div class="d-section"><div class="d-sec-title">BADGE GAME</div>${badgeChips ? `<div class="sk-row-inline">${badgeChips}</div>` : (badgeBlocked ? `<div class="badge-403-note">Badge dibatasi (403) · endpoint badge menolak akses tanpa auth/konteks</div>` : `<div class="d-empty">Tidak ada badge game terdeteksi</div>`)}</div>
+    <div class="d-section"><div class="d-sec-title">SEDANG DIPAKAI</div><div class="d-scroll">${wearing.length?wearing.map(a=>{const img=safeUrl(a.imageUrl||a.thumbnail||(a.assetId?assetThumbUrl(a.assetId):""));return `<div class="d-item-card">${img?`<img src="${img}" alt="${esc(a.name||"Asset")}" loading="lazy" onerror="this.style.display='none'">`:`<div class="thumb-fb">ASSET</div>`}<div class="nm">${esc(a.name||a.id||"Asset")}</div></div>`;}).join(""):`<div class="d-empty">Kosong</div>`}</div></div>
+    <div class="d-section"><div class="d-sec-title">GAME FAVORIT</div><div class="d-scroll">${favs.length?favs.map(g=>{const nm=typeof g==="string"?g:(g?.name||"Game");const img=typeof g==="object"?safeUrl(g?.imageUrl||g?.thumbnail||""):"";return `<div class="d-fav-card">${img?`<img src="${img}" alt="${esc(nm)}" loading="lazy" onerror="this.style.display='none'">`:`<div class="thumb-fb">GAME</div>`}<div class="nm">${esc(nm)}</div></div>`;}).join(""):`<div class="d-empty">Kosong</div>`}</div></div>
+    <div class="d-section"><div class="d-sec-title">ITEM LIMITED (${limited.length})</div><div class="d-scroll">${limited.length?limited.map(it=>{const img=safeUrl(it.imageUrl||it.thumbnail||(it.assetId?assetThumbUrl(it.assetId):""));return `<div class="d-item-card">${img?`<img src="${img}" alt="${esc(it.name||"Limited")}" loading="lazy" onerror="this.style.display='none'">`:`<div class="thumb-fb">LIMITED</div>`}<div class="nm">${esc(it.name||"Limited")}</div><div class="rap">${Number(it.rap||0).toLocaleString("id-ID")} R$</div></div>`;}).join(""):`<div class="d-empty">Kosong</div>`}</div></div>`;
   document.getElementById("detailModal").classList.add("open");
 }
 function closeDetail(){ document.getElementById("detailModal").classList.remove("open"); }
