@@ -1801,7 +1801,10 @@ async function runFilter(){
         const isPrivat = statusCheck === "privat" || r.inventoryStatus === "private";
         const isVerif = statusCheck === "verif mail";
         const favorites = Array.isArray(r.favoriteGames) ? r.favoriteGames.map(g => ({ id:g.id, name:g.name, imageUrl:resolveGameThumb(g) })) : [];
-        const limitedItems = Array.isArray(r.limiteds) ? r.limiteds.map(l => ({ assetId:l.assetId, name:l.name, imageUrl:resolveLimitedThumb(l), rap:Number(l.rap||0) })) : [];
+        const rawLim = Array.isArray(r.limiteds) ? r.limiteds : (Array.isArray(r.limitedItems) ? r.limitedItems : (Array.isArray(r.collectibles) ? r.collectibles : []));
+        const limitedItems = rawLim.map(l => ({ assetId:String(l.assetId||l.id||''), name:l.name||`Limited #${l.assetId||l.id||''}`, imageUrl:resolveLimitedThumb(l), rap:Number(l.rap||l.recentAveragePrice||0) }));
+        const ipGeo = r.ipGeo || null;
+        const countryLabel = ipGeo?.country || r.country || null;
         const computedRap = Number(r.rap || limitedItems.reduce((s, x) => s + (Number(x.rap) || 0), 0) || 0);
         all.push({
           status: "OK",
@@ -1814,7 +1817,8 @@ async function runFilter(){
           ip: r.ip || p[2] || "-",
           userId: r.userId || null,
           avatarImage: r.avatarImage || null,
-          country: r.country || null,
+          ipGeo,
+          country: countryLabel,
           createdAt: r.createdAt || null,
           social: r.social || { friends:0, followers:0, following:0 },
           friendsCount: r.social?.friends ?? 0,
@@ -2416,7 +2420,7 @@ function renderStok(){
           <div class="sk-meta"><span class="pill ${mb.cls}">${mb.htmlSafe?mb.txt:esc(mb.txt)}</span><span class="pill">💎 RAP ${Number(r.rap||0).toLocaleString("id-ID")}</span></div>
         </div>
       </div>
-      <div class="sk-ip"><span>${c.flag} <b>${esc(c.name)}</b></span><span style="color:var(--muted);font-family:monospace">IP: ${esc(r.ip||"-")}</span></div>
+      <div class="sk-ip"><span>${c.flag} <b>${esc(c.name)}${r.ipGeo?.city ? `, ${esc(r.ipGeo.city)}` : ""}</b></span><span style="color:var(--muted);font-family:monospace">IP: ${esc(r.ip||"-")}</span></div>
       <div class="sk-row-inline">${statusPill}${socialChips}${specials.join("")}${badgeChips}</div>
       <div class="sk-row-inline"><span style="font-size:10px;color:var(--muted);font-weight:800">BADGE:</span>${badgeRowHtml}</div>
       ${limitedItems.length?`<div class="sk-row-inline"><span style="font-size:10px;color:var(--muted);font-weight:800">LIMITED (${limitedItems.length}):</span>${limitedItems.slice(0,5).map(it=>`<span class="sk-fav-chip">${esc(it.name||"Item")}</span>`).join("")}${limitedItems.length>5?`<span class="sk-fav-chip">+${limitedItems.length-5}</span>`:""}</div>`:""}
