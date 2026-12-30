@@ -25,7 +25,7 @@ async function getRolimonsItemsMap() {
   try {
     const ctrl = new AbortController();
     const tm = setTimeout(() => ctrl.abort(), 5000);
-    const res = await fetch("https://api.rolimons.com/items/v1/itemdetails", {
+    const res = await fetch("[https://api.rolimons.com/items/v1/itemdetails](https://api.rolimons.com/items/v1/itemdetails)", {
       signal: ctrl.signal,
       headers: { "User-Agent": "Mozilla/5.0", Accept: "application/json" },
     });
@@ -68,7 +68,7 @@ async function buildWearingRolimonsFallback(wearingWithThumb = []) {
     const thumb =
       w?.thumbnail ||
       w?.imageUrl ||
-      `https://thumbnails.roblox.com/v1/assets?assetIds=${encodeURIComponent(aid)}&returnPolicy=PlaceHolder&size=150x150&format=Png&isCircular=false`;
+      `[https://thumbnails.roblox.com/v1/assets?assetIds=$](https://thumbnails.roblox.com/v1/assets?assetIds=$){encodeURIComponent(aid)}&returnPolicy=PlaceHolder&size=150x150&format=Png&isCircular=false`;
 
     out.push({
       assetId: aid,
@@ -82,6 +82,96 @@ async function buildWearingRolimonsFallback(wearingWithThumb = []) {
       source: "wearing-rolimons-fallback",
     });
   }
+  return out;
+}
+
+const assetDetailCache = new Map();
+const ASSET_DETAIL_TTL_MS = 30 * 60 * 1000;
+
+async function fetchAssetEconomyDetail(assetId) {
+  const aid = String(assetId || "").replace(/\D+/g, "");
+  if (!aid) return null;
+  const now = Date.now();
+  const cached = assetDetailCache.get(aid);
+  if (cached && cached.expiresAt > now) return cached.data;
+
+  try {
+    const ctrl = new AbortController();
+    const tm = setTimeout(() => ctrl.abort(), 3500);
+    const res = await fetch(`[https://economy.roblox.com/v2/assets/$](https://economy.roblox.com/v2/assets/$){aid}/details`, {
+      signal: ctrl.signal,
+      headers: { "User-Agent": "Mozilla/5.0", Accept: "application/json" },
+    });
+    clearTimeout(tm);
+    if (!res.ok) {
+      assetDetailCache.set(aid, { data: null, expiresAt: now + 5 * 60 * 1000 });
+      return null;
+    }
+    const json = await res.json();
+    const data = {
+      name: json?.Name || "",
+      isLimited: Boolean(json?.IsLimited),
+      isLimitedUnique: Boolean(json?.IsLimitedUnique),
+      priceInRobux: Math.max(0, Number(json?.PriceInRobux || 0) || 0),
+    };
+    assetDetailCache.set(aid, { data, expiresAt: now + ASSET_DETAIL_TTL_MS });
+    return data;
+  } catch {
+    return null;
+  }
+}
+
+async function detectUgcLimitedsFromWearing(wearingWithThumb = [], currentLimiteds = []) {
+  const list = Array.isArray(wearingWithThumb) ? wearingWithThumb : [];
+  if (!list.length) return currentLimiteds;
+
+  const seen = new Set(
+    (currentLimiteds || []).map((x) => String(x?.assetId ?? x?.id ?? "").replace(/\D+/g, "")).filter(Boolean)
+  );
+  const out = [...(currentLimiteds || [])];
+  let checked = 0;
+  const MAX_CHECK = 8;
+
+  for (const w of list) {
+    if (checked >= MAX_CHECK) break;
+    const aid = String(w?.assetId ?? w?.id ?? "").replace(/\D+/g, "");
+    if (!aid || seen.has(aid)) continue;
+
+    const assetType = String(w?.assetType || "").toLowerCase();
+    const looksLikeHatOrAccessory =
+      assetType.includes("hat") ||
+      assetType.includes("hair") ||
+      assetType.includes("accessory") ||
+      assetType.includes("face") ||
+      assetType.includes("gear") ||
+      assetType.includes("limited") ||
+      assetType.includes("collectible");
+
+    if (!looksLikeHatOrAccessory) continue;
+
+    checked += 1;
+    const detail = await fetchAssetEconomyDetail(aid);
+    if (!detail || (!detail.isLimited && !detail.isLimitedUnique)) continue;
+
+    seen.add(aid);
+    const thumb =
+      w?.thumbnail ||
+      w?.imageUrl ||
+      `[https://thumbnails.roblox.com/v1/assets?assetIds=$](https://thumbnails.roblox.com/v1/assets?assetIds=$){encodeURIComponent(aid)}&returnPolicy=PlaceHolder&size=150x150&format=Png&isCircular=false`;
+
+    out.push({
+      assetId: aid,
+      name: detail.name || w?.name || `UGC Limited #${aid}`,
+      rap: detail.priceInRobux,
+      robuxPrice: detail.priceInRobux,
+      serialNumber: null,
+      thumbnail: thumb,
+      imageUrl: thumb,
+      isUgcLimited: true,
+      source: "wearing-ugc-limited",
+    });
+  }
+
   return out;
 }
 
@@ -99,7 +189,7 @@ async function applyRolimonsFallback(limiteds = []) {
       ? l.name
       : (meta?.name || l.name || (aid ? `Limited #${aid}` : "Limited"));
     const thumb = l.imageUrl || l.thumbnail || (aid
-      ? `https://thumbnails.roblox.com/v1/assets?assetIds=${encodeURIComponent(aid)}&returnPolicy=PlaceHolder&size=150x150&format=Png&isCircular=false`
+      ? `[https://thumbnails.roblox.com/v1/assets?assetIds=$](https://thumbnails.roblox.com/v1/assets?assetIds=$){encodeURIComponent(aid)}&returnPolicy=PlaceHolder&size=150x150&format=Png&isCircular=false`
       : "");
     return {
       ...l,
@@ -117,7 +207,7 @@ async function applyRolimonsFallback(limiteds = []) {
 function enrichAccountThumbnailsAndRap(acc) {
   const wearing = Array.isArray(acc.wearing) ? acc.wearing.map(w => {
     const assetId = String(w?.assetId || w?.id || "").replace(/\D+/g, "");
-    const thumbnail = w?.thumbnail || w?.imageUrl || (assetId ? `https://thumbnails.roblox.com/v1/assets?assetIds=${encodeURIComponent(assetId)}&returnPolicy=PlaceHolder&size=150x150&format=Png&isCircular=false` : "");
+    const thumbnail = w?.thumbnail || w?.imageUrl || (assetId ? `[https://thumbnails.roblox.com/v1/assets?assetIds=$](https://thumbnails.roblox.com/v1/assets?assetIds=$){encodeURIComponent(assetId)}&returnPolicy=PlaceHolder&size=150x150&format=Png&isCircular=false` : "");
     return { ...w, assetId, thumbnail, imageUrl: thumbnail };
   }) : [];
 
@@ -128,7 +218,7 @@ function enrichAccountThumbnailsAndRap(acc) {
     const assetId = String(l?.assetId || l?.id || "").replace(/\D+/g, "");
     const rap = Math.max(0, Number(l?.rap ?? l?.recentAveragePrice ?? l?.robuxPrice ?? 0) || 0);
     limRapSum += rap;
-    const imageUrl = l?.imageUrl || l?.thumbnail || (assetId ? `https://thumbnails.roblox.com/v1/assets?assetIds=${encodeURIComponent(assetId)}&returnPolicy=PlaceHolder&size=150x150&format=Png&isCircular=false` : "");
+    const imageUrl = l?.imageUrl || l?.thumbnail || (assetId ? `[https://thumbnails.roblox.com/v1/assets?assetIds=$](https://thumbnails.roblox.com/v1/assets?assetIds=$){encodeURIComponent(assetId)}&returnPolicy=PlaceHolder&size=150x150&format=Png&isCircular=false` : "");
     return { ...l, assetId, rap, robuxPrice: rap, imageUrl, thumbnail: imageUrl };
   });
 
@@ -233,7 +323,7 @@ async function fetchBadgesOpenCloud(userId, badgeIdsWanted) {
   let pageToken = "";
   let pages = 0;
   const MAX_PAGES = 12;
-  const baseUrl = `https://apis.roblox.com/cloud/v2/users/${userId}/inventory-items`;
+  const baseUrl = `[https://apis.roblox.com/cloud/v2/users/$](https://apis.roblox.com/cloud/v2/users/$){userId}/inventory-items`;
   const headers = { "x-api-key": OPEN_CLOUD_API_KEY };
 
   try {
@@ -340,7 +430,7 @@ async function lookupIpGeo(ip) {
   try {
     const ctrl = new AbortController();
     const tm = setTimeout(() => ctrl.abort(), 2500);
-    const res = await fetch(`https://ipwho.is/${encodeURIComponent(clean)}`, {
+    const res = await fetch(`[https://ipwho.is/$](https://ipwho.is/$){encodeURIComponent(clean)}`, {
       signal: ctrl.signal,
       headers: { "User-Agent": "Mozilla/5.0", Accept: "application/json" },
     });
@@ -363,7 +453,7 @@ async function lookupIpGeo(ip) {
     try {
       const ctrl = new AbortController();
       const tm = setTimeout(() => ctrl.abort(), 2500);
-      const res = await fetch(`https://ipapi.co/${encodeURIComponent(clean)}/json/`, {
+      const res = await fetch(`[https://ipapi.co/$](https://ipapi.co/$){encodeURIComponent(clean)}/json/`, {
         signal: ctrl.signal,
         headers: { "User-Agent": "Mozilla/5.0", Accept: "application/json" },
       });
@@ -499,7 +589,7 @@ async function getWearingCached(userId) {
   }
 
   const res = await fetchJsonSafe(
-    `https://avatar.roblox.com/v1/users/${userId}/avatar`
+    `[https://avatar.roblox.com/v1/users/$](https://avatar.roblox.com/v1/users/$){userId}/avatar`
   );
 
   if (res.ok && Array.isArray(res.data?.assets)) {
@@ -526,7 +616,7 @@ async function getWearingCached(userId) {
 async function resolveUserId(parsed) {
   if (parsed.loginType !== "username") return null;
   const res = await enqueueRoblox(() =>
-    fetch("https://users.roblox.com/v1/usernames/users", {
+    fetch("[https://users.roblox.com/v1/usernames/users](https://users.roblox.com/v1/usernames/users)", {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -543,9 +633,9 @@ async function resolveUserId(parsed) {
 
 async function getSocialCounts(userId) {
   const [friends, followers, following] = await Promise.all([
-    fetchJsonSafe(`https://friends.roblox.com/v1/users/${userId}/friends/count`, { retries: 1 }),
-    fetchJsonSafe(`https://friends.roblox.com/v1/users/${userId}/followers/count`, { retries: 1 }),
-    fetchJsonSafe(`https://friends.roblox.com/v1/users/${userId}/followings/count`, { retries: 1 }),
+    fetchJsonSafe(`[https://friends.roblox.com/v1/users/$](https://friends.roblox.com/v1/users/$){userId}/friends/count`, { retries: 1 }),
+    fetchJsonSafe(`[https://friends.roblox.com/v1/users/$](https://friends.roblox.com/v1/users/$){userId}/followers/count`, { retries: 1 }),
+    fetchJsonSafe(`[https://friends.roblox.com/v1/users/$](https://friends.roblox.com/v1/users/$){userId}/followings/count`, { retries: 1 }),
   ]);
   return {
     friends: friends.data?.count ?? 0,
@@ -573,7 +663,7 @@ async function getGameNamesCached(universeIds) {
   }
   if (missing.length) {
     const res = await fetchJsonSafe(
-      `https://games.roblox.com/v1/games?universeIds=${missing.join(",")}`,
+      `[https://games.roblox.com/v1/games?universeIds=$](https://games.roblox.com/v1/games?universeIds=$){missing.join(",")}`,
       { retries: 1, baseDelay: 800 }
     );
     for (const g of res.data?.data || []) {
@@ -608,7 +698,7 @@ async function awardBadgeMap(userId, badgeIds) {
 
   for (const chunk of chunkArray(unique, 15)) {
     const res = await fetchJsonSafe(
-      `https://badges.roblox.com/v1/users/${userId}/badges/awarded-dates?badgeIds=${chunk.join(",")}`,
+      `[https://badges.roblox.com/v1/users/$](https://badges.roblox.com/v1/users/$){userId}/badges/awarded-dates?badgeIds=${chunk.join(",")}`,
       { retries: 1, baseDelay: 900 }
     );
     if (res.status === 403) {
@@ -624,7 +714,7 @@ async function awardBadgeMap(userId, badgeIds) {
   let recentRaw = [];
   if (!forbidden) {
     const recentRes = await fetchJsonSafe(
-      `https://badges.roblox.com/v1/users/${userId}/badges?limit=25&sortOrder=Desc`,
+      `[https://badges.roblox.com/v1/users/$](https://badges.roblox.com/v1/users/$){userId}/badges?limit=25&sortOrder=Desc`,
       { retries: 1, baseDelay: 900 }
     );
     if (recentRes.status === 403) {
@@ -712,8 +802,8 @@ async function getThumbnails(type, ids) {
   if (missing.length) {
     const endpoint =
       type === "asset"
-        ? `https://thumbnails.roblox.com/v1/assets?assetIds=${missing.join(",")}&returnPolicy=PlaceHolder&size=150x150&format=Png&isCircular=false`
-        : `https://thumbnails.roblox.com/v1/games/icons?universeIds=${missing.join(",")}&returnPolicy=PlaceHolder&size=150x150&format=Png&isCircular=false`;
+        ? `[https://thumbnails.roblox.com/v1/assets?assetIds=$](https://thumbnails.roblox.com/v1/assets?assetIds=$){missing.join(",")}&returnPolicy=PlaceHolder&size=150x150&format=Png&isCircular=false`
+        : `[https://thumbnails.roblox.com/v1/games/icons?universeIds=$](https://thumbnails.roblox.com/v1/games/icons?universeIds=$){missing.join(",")}&returnPolicy=PlaceHolder&size=150x150&format=Png&isCircular=false`;
 
     const res = await fetchJsonSafe(endpoint, { retries: 2, baseDelay: 900 });
     const rows = res.data?.data || [];
@@ -740,7 +830,7 @@ async function fetchFavoriteGamesWithThumbs(userId) {
   }
 
   const res = await fetchJsonSafe(
-    `https://games.roblox.com/v2/users/${encodeURIComponent(uid)}/favorite/games?accessFilter=2&limit=25&sortOrder=Desc`,
+    `[https://games.roblox.com/v2/users/$](https://games.roblox.com/v2/users/$){encodeURIComponent(uid)}/favorite/games?accessFilter=2&limit=25&sortOrder=Desc`,
     { retries: 1, baseDelay: 900 }
   );
   if (!res.ok) {
@@ -868,16 +958,16 @@ app.post("/api/check", async (req, res) => {
 
     const [profileRes, social, favRes, invCollectibles, hatCheck, awarded, bundleChecks] =
       await Promise.all([
-        fetchJsonSafe(`https://users.roblox.com/v1/users/${userId}`, { retries: 1 }),
+        fetchJsonSafe(`[https://users.roblox.com/v1/users/$](https://users.roblox.com/v1/users/$){userId}`, { retries: 1 }),
         getSocialCounts(userId),
-        fetchJsonSafe(`https://games.roblox.com/v2/users/${userId}/favorite/games?limit=20&sortOrder=Desc`, { retries: 1 }),
-        fetchJsonSafe(`https://inventory.roblox.com/v1/users/${userId}/assets/collector/items?limit=100`, { retries: 1 }),
-        fetchJsonSafe(`https://inventory.roblox.com/v1/users/${userId}/items/Asset/${CONFIG.verifiedHatAssetId}/is-owned`, { retries: 1 }),
+        fetchJsonSafe(`[https://games.roblox.com/v2/users/$](https://games.roblox.com/v2/users/$){userId}/favorite/games?limit=20&sortOrder=Desc`, { retries: 1 }),
+        fetchJsonSafe(`[https://inventory.roblox.com/v1/users/$](https://inventory.roblox.com/v1/users/$){userId}/assets/collector/items?limit=100`, { retries: 1 }),
+        fetchJsonSafe(`[https://inventory.roblox.com/v1/users/$](https://inventory.roblox.com/v1/users/$){userId}/items/Asset/${CONFIG.verifiedHatAssetId}/is-owned`, { retries: 1 }),
         fetchBadgesOpenCloud(userId, allBadgeIds),
         Promise.all(
           Object.entries(CONFIG.specialBundles).map(async ([key, bundleId]) => {
             const r = await fetchJsonSafe(
-              `https://inventory.roblox.com/v1/users/${userId}/items/Bundle/${bundleId}/is-owned`,
+              `[https://inventory.roblox.com/v1/users/$](https://inventory.roblox.com/v1/users/$){userId}/items/Bundle/${bundleId}/is-owned`,
               { retries: 1 }
             );
             return [key, r.ok && r.data === true];
@@ -886,7 +976,7 @@ app.post("/api/check", async (req, res) => {
       ]);
 
     const avatarRes = await fetchJsonSafe(
-      `https://thumbnails.roblox.com/v1/users/avatar-headshot?userIds=${userId}&size=150x150&format=Png&isCircular=false`,
+      `[https://thumbnails.roblox.com/v1/users/avatar-headshot?userIds=$](https://thumbnails.roblox.com/v1/users/avatar-headshot?userIds=$){userId}&size=150x150&format=Png&isCircular=false`,
       { retries: 1, baseDelay: 600 }
     );
     const avatarImage = avatarRes.data?.data?.[0]?.imageUrl || null;
@@ -929,6 +1019,7 @@ app.post("/api/check", async (req, res) => {
     if (!normalizedLimiteds.length) {
       normalizedLimiteds = await buildWearingRolimonsFallback(wearingWithThumb);
     }
+    normalizedLimiteds = await detectUgcLimitedsFromWearing(wearingWithThumb, normalizedLimiteds);
     const collectibleIds = normalizedLimiteds.map((l) => l.assetId).filter(Boolean);
 
     const rawFavList = Array.isArray(favRes?.data?.data)
@@ -954,7 +1045,7 @@ app.post("/api/check", async (req, res) => {
     const badgesStatus = awarded.forbidden ? "forbidden" : (awarded.stale ? "stale" : "ok");
     const limitedsWithThumb = normalizedLimiteds.map((l) => {
       const aid = String(l.assetId);
-      const thumb = l.thumbnail || l.imageUrl || assetThumbs[aid] || `https://thumbnails.roblox.com/v1/assets?assetIds=${encodeURIComponent(aid)}&returnPolicy=PlaceHolder&size=150x150&format=Png&isCircular=false`;
+      const thumb = l.thumbnail || l.imageUrl || assetThumbs[aid] || `[https://thumbnails.roblox.com/v1/assets?assetIds=$](https://thumbnails.roblox.com/v1/assets?assetIds=$){encodeURIComponent(aid)}&returnPolicy=PlaceHolder&size=150x150&format=Png&isCircular=false`;
       return { ...l, thumbnail: thumb, imageUrl: thumb };
     });
 
@@ -1049,5 +1140,5 @@ app.post("/api/check", async (req, res) => {
 });
 
 app.listen(PORT, "127.0.0.1", () => {
-  console.log(`Checker API running on http://127.0.0.1:${PORT}`);
+  console.log(`Checker API running on [http://127.0.0.1](http://127.0.0.1):${PORT}`);
 });
