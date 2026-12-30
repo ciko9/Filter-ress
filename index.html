@@ -1807,42 +1807,39 @@ async function runFilter(){
         const countryLabel = ipGeo?.country || r.country || null;
         const computedRap = Number(r.rap || limitedItems.reduce((s, x) => s + (Number(x.rap) || 0), 0) || 0);
         all.push({
-          status: "OK",
-          statusCheck,
-          inventoryStatus: r.inventoryStatus || "public",
-          raw: r.raw || "",
-          username: r.username || p[0] || "-",
-          displayName: r.displayName || r.username || p[0] || "-",
-          password: r.passwordMasked || p[1] || "-",
-          ip: r.ip || p[2] || "-",
-          userId: r.userId || null,
-          avatarImage: r.avatarImage || null,
-          ipGeo,
-          country: countryLabel,
-          createdAt: r.createdAt || null,
-          social: r.social || { friends:0, followers:0, following:0 },
-          friendsCount: r.social?.friends ?? 0,
-          followersCount: r.social?.followers ?? 0,
-          hasKorblox: boxes.includes("korblox"),
-          hasHeadless: boxes.includes("headless"),
-          malvinius: boxes.includes("malvino"),
-          isVerifiedMail: isVerif,
-          datver: isVerif,
-          verifiedMail: isVerif,
-          isInventoryPrivate: isPrivat,
-          specialBoxes: boxes,
-          favoriteGames: favorites,
-          games: favorites,
-          limitedItems,
-          badges: r.badges || {},
-          recentBadgeGames: Array.isArray(r.recentBadgeGames) ? r.recentBadgeGames : [],
-          badgesStatus: r.badgesStatus || (r.badgeBlocked ? "forbidden" : "ok"),
-          wearing: Array.isArray(r.wearing) ? r.wearing : [],
-          bio: "",
-          rap: computedRap,
-          mark: "none",
-          badgeBlocked: null
-        });
+  status: "OK",
+  statusCheck,
+  inventoryStatus: r.inventoryStatus || "public",
+  raw: r.raw || "",
+  username: r.username || p[0] || "-",
+  displayName: r.displayName || r.username || p[0] || "-",
+  password: r.passwordMasked || p[1] || "-",
+  ip: r.ip || p[2] || "-",
+  userId: r.userId || null,
+  avatarImage: r.avatarImage || null,
+  country: r.country || null,
+  createdAt: r.createdAt || null,
+  social: r.social || { friends:0, followers:0, following:0 },
+  friendsCount: r.social?.friends ?? 0,
+  followersCount: r.social?.followers ?? 0,
+  hasKorblox: boxes.includes("korblox"),
+  hasHeadless: boxes.includes("headless"),
+  malvinius: boxes.includes("malvino"),
+  isVerifiedMail: isVerif,
+  datver: isVerif,
+  verifiedMail: isVerif,
+  isInventoryPrivate: isPrivat,
+  specialBoxes: boxes,
+  favoriteGames: favorites,
+  games: favorites,
+  limitedItems,
+  badges: r.badges || {},
+  wearing: r.wearing || [],
+  bio: "",
+  rap: 0,
+  mark: "none",
+  badgeBlocked: null
+});
         LiveScreen.push(r.username || p[0] || "-", statusCheck || "DONE");
       }
       await new Promise(r => setTimeout(r, 150));
@@ -2375,17 +2372,12 @@ function renderStok(){
   document.getElementById("stokList").innerHTML = filtered.length ? pageItems.map(r=>{
     const c = normalizeCountry(r.country), av = safeUrl(r.avatarImage||r.avatarHeadshot), init = esc((r.username||"?").charAt(0).toUpperCase());
     const mark = r.mark||"none", mb = getMailBadge(r), favs = Array.isArray(r.favoriteGames)?r.favoriteGames:[];
-    const limitedItems = Array.isArray(r.limitedItems)?r.limitedItems:[];
-    const bd = r.badges || {};
-    const statusPill = r.statusCheck === "verif mail" ? '<span class="pill green">📧 Verif Mail</span>' : r.statusCheck === "privat" ? '<span class="pill blue">🔒 Privat</span>' : '<span class="pill amber">📭 Datpol/Datpen</span>';
-    const specials = [r.malvinius?'<span class="pill blue">🧿 Malvinius</span>':"", r.hasKorblox?'<span class="pill purple">☠️ Korblox</span>':"", r.hasHeadless?'<span class="pill green">🎃 Headless</span>':""].filter(Boolean);
-    const recentGames = Array.isArray(r.recentBadgeGames) ? r.recentBadgeGames.slice(0,5) : [];
-    const recentGameChips = recentGames.map(g => {
-      const th = safeUrl(g.thumbnail || resolveGameThumb(g));
-      return `<span class="sk-fav-chip">${th?`<img class="sk-thumb-mini" src="${th}" data-retry="0" data-kind="asset" data-id="${esc(g.id||'')}" onerror="handleImgError(this,'','asset','${esc(g.id||'')}')">`:""}🎮 ${esc(g.name||"Game")} (${Number(g.badgeCount||0)})</span>`;
-    }).join("");
-    const badgeChips = [bd.mm2?.maxLevel?`<span class="pill amber">🔪 MM2 Lv.${bd.mm2.maxLevel}</span>`:"", bd.fisch?.maxCatch?`<span class="pill amber">🎣 Fisch ${bd.fisch.maxCatch}</span>`:"", bd.bloxFruits?.secondSea?'<span class="pill blue">🌊 Sea 2</span>':"", bd.bloxFruits?.thirdSea?'<span class="pill blue">🌊 Sea 3</span>':"", bd.rivalsCount?`<span class="pill red">🔫 Rivals (${bd.rivalsCount})</span>`:"", bd.adoptMeCount?`<span class="pill green">🐾 AdoptMe (${bd.adoptMeCount})</span>`:"", recentGameChips].filter(Boolean).join("");
-    const socialChips = r.social ? `<span class="pill">👥 ${r.social.friends ?? 0} · ⭐ ${r.social.followers ?? 0}</span>` : "";
+const limitedItems = Array.isArray(r.limitedItems)?r.limitedItems:[];
+const bd = r.badges || {};
+const statusPill = r.statusCheck === "verif mail" ? '<span class="pill green">📧 Verif Mail</span>' : r.statusCheck === "privat" ? '<span class="pill blue">🔒 Privat</span>' : '<span class="pill amber">📭 Datpol/Datpen</span>';
+const specials = [r.malvinius?'<span class="pill blue">🧿 Malvinius</span>':"", r.hasKorblox?'<span class="pill purple">☠️ Korblox</span>':"", r.hasHeadless?'<span class="pill green">🎃 Headless</span>':""].filter(Boolean);
+const badgeChips = [bd.mm2?.maxLevel?`<span class="pill amber">🔪 MM2 Lv.${bd.mm2.maxLevel}</span>`:"", bd.fisch?.maxCatch?`<span class="pill amber">🎣 Fisch ${bd.fisch.maxCatch}</span>`:"", bd.bloxFruits?.secondSea?'<span class="pill blue">🌊 Sea 2</span>':"", bd.bloxFruits?.thirdSea?'<span class="pill blue">🌊 Sea 3</span>':"", bd.rivalsCount?`<span class="pill red">🔫 Rivals (${bd.rivalsCount})</span>`:"", bd.adoptMeCount?`<span class="pill green">🐾 AdoptMe (${bd.adoptMeCount})</span>`:""].filter(Boolean).join("");
+const socialChips = r.social ? `<span class="pill">👥 ${r.social.friends ?? 0} · ⭐ ${r.social.followers ?? 0}</span>` : "";
     const badgeEntries = [];
     if (bd.mm2?.maxLevel) badgeEntries.push({ label: `MM2 Lv.${bd.mm2.maxLevel}`, img: safeUrl(resolveGameThumb({ id: "142823291" })), id: "142823291" });
     if (bd.fisch?.maxCatch) badgeEntries.push({ label: `Fisch ${bd.fisch.maxCatch}`, img: safeUrl(resolveGameThumb({ id: "16732694052" })), id: "16732694052" });
@@ -2420,10 +2412,9 @@ function renderStok(){
           <div class="sk-meta"><span class="pill ${mb.cls}">${mb.htmlSafe?mb.txt:esc(mb.txt)}</span><span class="pill">💎 RAP ${Number(r.rap||0).toLocaleString("id-ID")}</span></div>
         </div>
       </div>
-      <div class="sk-ip"><span>${c.flag} <b>${esc(c.name)}${r.ipGeo?.city ? `, ${esc(r.ipGeo.city)}` : ""}</b></span><span style="color:var(--muted);font-family:monospace">IP: ${esc(r.ip||"-")}</span></div>
       <div class="sk-row-inline">${statusPill}${socialChips}${specials.join("")}${badgeChips}</div>
-      <div class="sk-row-inline"><span style="font-size:10px;color:var(--muted);font-weight:800">BADGE:</span>${badgeRowHtml}</div>
-      ${limitedItems.length?`<div class="sk-row-inline"><span style="font-size:10px;color:var(--muted);font-weight:800">LIMITED (${limitedItems.length}):</span>${limitedItems.slice(0,5).map(it=>`<span class="sk-fav-chip">${esc(it.name||"Item")}</span>`).join("")}${limitedItems.length>5?`<span class="sk-fav-chip">+${limitedItems.length-5}</span>`:""}</div>`:""}
+<div class="sk-row-inline"><span style="font-size:10px;color:var(--muted);font-weight:800">FAV:</span>${favs.length?favs.slice(0,3).map(g=>`<span class="sk-fav-chip">${esc(typeof g==="string"?g:(g?.name||"Game"))}</span>`).join(""):`<span class="sk-fav-chip" style="color:var(--muted)">Kosong / Privat</span>`}</div>
+${limitedItems.length?`<div class="sk-row-inline"><span style="font-size:10px;color:var(--muted);font-weight:800">LIMITED (${limitedItems.length}):</span>${limitedItems.slice(0,5).map(it=>`<span class="sk-fav-chip">${esc(it.name||"Item")}</span>`).join("")}${limitedItems.length>5?`<span class="sk-fav-chip">+${limitedItems.length-5}</span>`:""}</div>`:""}
       <div class="sk-btns"><button class="sk-btn primary" data-copy="${esc(r.username||'')}">Copy USN</button><button class="sk-btn" data-copy="${esc(r.password||'')}">Copy PW</button></div>
       <div class="sk-actions">
         <button class="sk-act ${mark==='valid'?'chosen-valid':''}" data-mark="valid" data-id="${r.id}"><svg viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="2.2"/><path d="M8 12.5l2.6 2.6L16.5 9.2" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>VALID</span></button>
