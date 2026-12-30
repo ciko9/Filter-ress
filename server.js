@@ -1,3 +1,4 @@
+
 // Anti-429 helper with exponential backoff + jitter
 async function fetchWithRetry429(url, options = {}, maxRetries = 3, baseDelayMs = 450) {
   let lastRes = null;
@@ -25,10 +26,10 @@ function enrichAccountThumbnailsAndRap(acc) {
   let limRapSum = 0;
   const limiteds = rawLim.map(l => {
     const assetId = String(l?.assetId || l?.id || "").replace(/\D+/g, "");
-    const rap = Math.max(0, Number(l?.rap ?? l?.recentAveragePrice ?? l?.robuxPrice ?? 0) || 0);
+    const rap = Math.max(0, Number(l?.rap ?? l?.recentAveragePrice ?? 0) || 0);
     limRapSum += rap;
     const imageUrl = l?.imageUrl || l?.thumbnail || (assetId ? `https://thumbnails.roblox.com/v1/assets?assetIds=${encodeURIComponent(assetId)}&returnPolicy=PlaceHolder&size=150x150&format=Png&isCircular=false` : "");
-    return { ...l, assetId, rap, robuxPrice: rap, imageUrl, thumbnail: imageUrl };
+    return { ...l, assetId, rap, imageUrl, thumbnail: imageUrl };
   });
 
   const baseRap = Math.max(0, Number(acc.rap || 0) || 0);
@@ -46,11 +47,11 @@ app.use(cors());
 app.use(express.json({ limit: "2mb" }));
 
 const CONFIG = {
-  verifiedHatAssetId: 102611803,
+  verifiedHatAssetId: 102611803, // Verified, Bonafide, Plaidafied
   specialBundles: {
     korblox: 192,
     headless: 201,
-    malvino: 334,
+    malvino: 334, // Malivinius
   },
   fischCatches: {
     1000: 2121501969748139,
@@ -94,80 +95,19 @@ const CONFIG = {
     2876404161740375,
     3720272393025103,
   ],
+  adoptMeCandidateIds: [
+    2124439922,
+    2124439923,
+    2124439924,
+    2124439925,
+    2124439926,
+    2124439927,
+    2124439928,
+    2129488028,
+  ],
 };
 
 const OPEN_CLOUD_API_KEY = process.env.OPEN_CLOUD_API_KEY || "/RJ4t+pYYUSDyMDu9i4sKG8c1QfNAM9o1vsY6Hpwdgrxg1z4ZXlKaGJHY2lPaUpTVXpJMU5pSXNJbXRwWkNJNkluTnBaeTB5TURJeExUQTNMVEV6VkRFNE9qVXhPalE1V2lJc0luUjVjQ0k2SWtwWFZDSjkuZXlKaGRXUWlPaUpTYjJKc2IzaEpiblJsY201aGJDSXNJbWx6Y3lJNklrTnNiM1ZrUVhWMGFHVnVkR2xqWVhScGIyNVRaWEoyYVdObElpd2lZbUZ6WlVGd2FVdGxlU0k2SWk5U1NqUjBLM0JaV1ZWVFJIbE5SSFU1YVRSelMwYzRZekZSWms1QlRUbHZNWFp6V1RaSWNIZGtaM0o0WnpGNk5DSXNJbTkzYm1WeVNXUWlPaUk1TkRneE5EUTBPVEF5SWl3aVpYaHdJam94TnprNE5UazRORFEyTENKcFlYUWlPakUzT1RnMU9UUTRORFlzSW01aVppSTZNVGM1T0RVNU5EZzBObjAuYkIwcWcxT0Jzb0ItVFgxbUxTcE9nbFVrdWtsMTFNNUF3TTJHVzZtazdFQ2lvQjVJWVdZWlNsQ1V2YjY3WmNCUVJ3YUdVSUl5b09IVXlmNk1mX2ZpRW1OWUhSTUtKMmtzYVNXSTRYbFVsc2tLNHd6d2sxWFJRVTJmR1ZOcnF1ejJveGRReEZkRTc1ZXlmT2ZadVhIakgwcDRCUnRoQ3V4R0J4Tm1PNkpuODdSbloybmx5TFV3V18zZXNQN2tDSmhzM0dCOTZ1VzcxQUFQZnB4MjlIQ1FCVHhYdFRILUhxRHFGZDJaV0pDWHNuX3lWVUlrWGI2UkwxQUE3NGJJZm9ZSzlEU2gyVWljMkUxWkFGNFFVemd0ZjJJLWVYT05sOVhHdXdtTXpuYTFJc0NOZXM1dkNidk1Rc3Z4N0dTVHdDV3ExOFpzSEJpaWFIR1VDWWg1akdoTV9n";
-
-// Cache declarations ordered BEFORE any function that references them (fixes TDZ)
-const avatarCache = new Map();
-const thumbCache = new Map();
-const badgeCache = new Map();
-const gameMetaCache = new Map();
-const favGamesCache = new Map();
-const ipGeoCache = new Map();
-let rapCache = { expiresAt: 0, map: new Map() };
-
-const BADGE_TTL_MS = 15 * 60 * 1000;
-const BADGE_STALE_MS = 2 * 60 * 60 * 1000;
-const GAME_META_TTL_MS = 60 * 60 * 1000;
-const AVATAR_TTL_MS = 15 * 60 * 1000;
-const AVATAR_STALE_MS = 2 * 60 * 60 * 1000;
-const THUMB_TTL_MS = 30 * 60 * 1000;
-const FAV_GAMES_TTL_MS = 5 * 60 * 1000;
-const IP_GEO_TTL_MS = 6 * 60 * 60 * 1000;
-const RAP_TTL_MS = 15 * 60 * 1000;
-
-let rateLimitHits = 0;
-let lastRateLimitAt = null;
-const statusCounts = { ok: 0, notFound: 0, email: 0, private: 0, rateLimited: 0, failed: 0 };
-
-let robloxQueue = Promise.resolve();
-let lastRobloxCall = 0;
-const MIN_GAP_MS = 220;
-
-function assetThumbProxyUrl(assetId) {
-  const n = String(assetId || "").replace(/\D+/g, "");
-  return n
-    ? `https://thumbnails.roblox.com/v1/assets?assetIds=${encodeURIComponent(n)}&returnPolicy=PlaceHolder&size=150x150&format=Png&isCircular=false`
-    : "";
-}
-
-function avatarThumbApiFallback(userId) {
-  const n = String(userId || "").replace(/\D+/g, "");
-  return n
-    ? `https://thumbnails.roblox.com/v1/users/avatar-headshot?userIds=${encodeURIComponent(n)}&size=150x150&format=Png&isCircular=false`
-    : null;
-}
-
-async function getRolimonsRapMap() {
-  const now = Date.now();
-  if (rapCache.expiresAt > now && rapCache.map.size > 0) return rapCache.map;
-  try {
-    const ctrl = new AbortController();
-    const tm = setTimeout(() => ctrl.abort(), 4500);
-    const res = await fetch("https://www.rolimons.com/itemapi/itemdetails", {
-      signal: ctrl.signal,
-      headers: { "User-Agent": "Mozilla/5.0", Accept: "application/json" },
-    });
-    clearTimeout(tm);
-    if (res.ok) {
-      const json = await res.json();
-      const items = json?.items || {};
-      const nextMap = new Map();
-      for (const [id, info] of Object.entries(items)) {
-        if (!Array.isArray(info)) continue;
-        const rap = Number(info[2] ?? info[3] ?? 0) || 0;
-        const name = String(info[0] || "").trim();
-        nextMap.set(String(id), { name, rap });
-      }
-      if (nextMap.size > 0) {
-        rapCache = { expiresAt: now + RAP_TTL_MS, map: nextMap };
-        return nextMap;
-      }
-    }
-  } catch {}
-  return rapCache.map;
-}
 
 async function fetchBadgesOpenCloud(userId, badgeIdsWanted) {
   const uid = String(userId || "").trim();
@@ -203,15 +143,15 @@ async function fetchBadgesOpenCloud(userId, badgeIdsWanted) {
       if (pageToken) params.set("pageToken", pageToken);
       const ctrl = new AbortController();
       const tm = setTimeout(() => ctrl.abort(), 5000);
-      const res = await fetchWithRetry429(`${baseUrl}?${params}`, { headers, signal: ctrl.signal }, 2, 400);
+      const res = await fetch(`${baseUrl}?${params}`, { headers, signal: ctrl.signal });
       clearTimeout(tm);
-      if (!res || !res.ok) {
+      if (!res.ok) {
         if (cached && cached.staleUntil > now) {
           const filtered = new Set();
           for (const id of cached.payload.ids || []) if (wanted.has(Number(id))) filtered.add(Number(id));
           return { ok: true, forbidden: Boolean(cached.payload.forbidden), stale: true, set: filtered, recentRaw: cached.payload.recentRaw || [] };
         }
-        return { ok: false, forbidden: res?.status === 403, stale: false, set: new Set(), recentRaw: [] };
+        return { ok: false, forbidden: res.status === 403, stale: false, set: new Set(), recentRaw: [] };
       }
       const data = await res.json();
       for (const item of data.inventoryItems || []) {
@@ -281,6 +221,9 @@ function parseLine(line, fallbackIp = null) {
   };
 }
 
+const ipGeoCache = new Map();
+const IP_GEO_TTL_MS = 6 * 60 * 60 * 1000;
+
 async function lookupIpGeo(ip) {
   const clean = String(ip || "").trim();
   if (!clean) {
@@ -344,49 +287,53 @@ async function lookupIpGeo(ip) {
   return geo;
 }
 
-function normalizeLimiteds(collectibles, wearingWithThumb, rapMap = null) {
+function normalizeLimiteds(collectibles, wearingWithThumb) {
   const map = new Map();
   for (const c of collectibles || []) {
-    const aid = String(c?.assetId ?? c?.assetAssetId ?? c?.id ?? "").trim();
+    const aid = String(c?.assetId ?? c?.id ?? "").trim();
     if (!aid) continue;
-    const meta = rapMap && rapMap.get ? rapMap.get(aid) : null;
-    const rawRap = Number(c?.recentAveragePrice ?? c?.rap ?? 0) || 0;
-    const rap = rawRap > 0 ? rawRap : (meta?.rap || 0);
-    const name = c?.name || meta?.name || `Limited #${aid}`;
-    const thumb = assetThumbProxyUrl(aid);
+    const rap = Number(c?.recentAveragePrice ?? c?.rap ?? 0) || 0;
     map.set(aid, {
       assetId: aid,
-      name,
+      name: c?.name || `Limited #${aid}`,
       rap,
-      robuxPrice: rap,
       serialNumber: c?.serialNumber ?? null,
-      thumbnail: thumb,
-      imageUrl: thumb,
     });
   }
   for (const w of wearingWithThumb || []) {
     const aid = String(w?.assetId ?? w?.id ?? "").trim();
     if (!aid) continue;
     const t = String(w?.assetType || "").toLowerCase();
-    const meta = rapMap && rapMap.get ? rapMap.get(aid) : null;
-    if (t.includes("limited") || t.includes("collectible") || (meta && meta.rap > 0)) {
+    if (t.includes("limited") || t.includes("collectible")) {
       if (!map.has(aid)) {
-        const rap = meta?.rap || 0;
-        const thumb = w?.thumbnail || assetThumbProxyUrl(aid);
         map.set(aid, {
           assetId: aid,
-          name: w?.name || meta?.name || `Limited #${aid}`,
-          rap,
-          robuxPrice: rap,
+          name: w?.name || `Limited #${aid}`,
+          rap: 0,
           serialNumber: null,
-          thumbnail: thumb,
-          imageUrl: thumb,
         });
       }
     }
   }
   return [...map.values()];
 }
+
+const avatarCache = new Map(); // userId -> { expiresAt, assets, staleUntil }
+const thumbCache = new Map(); // key -> { expiresAt, url }
+const badgeCache = new Map(); // userId -> { expiresAt, staleUntil, payload }
+const gameMetaCache = new Map(); // universeId -> { expiresAt, name }
+const favGamesCache = new Map(); // userId -> { expiresAt, items }
+const BADGE_TTL_MS = 15 * 60 * 1000;
+const BADGE_STALE_MS = 2 * 60 * 60 * 1000;
+const GAME_META_TTL_MS = 60 * 60 * 1000;
+const AVATAR_TTL_MS = 15 * 60 * 1000; // 15 menit cache segar
+const AVATAR_STALE_MS = 2 * 60 * 60 * 1000; // 2 jam fallback saat 429
+const THUMB_TTL_MS = 30 * 60 * 1000; // 30 menit cache thumbnail
+const FAV_GAMES_TTL_MS = 5 * 60 * 1000;
+
+let robloxQueue = Promise.resolve();
+let lastRobloxCall = 0;
+const MIN_GAP_MS = 220; // dipercepat untuk cek per akun
 
 function enqueueRoblox(fn) {
   const run = robloxQueue.then(async () => {
@@ -451,7 +398,9 @@ async function getWearingCached(userId) {
     return cached.assets;
   }
 
-  const res = await fetchJsonSafe(`https://avatar.roblox.com/v1/users/${userId}/avatar`);
+  const res = await fetchJsonSafe(
+    `https://avatar.roblox.com/v1/users/${userId}/avatar`
+  );
 
   if (res.ok && Array.isArray(res.data?.assets)) {
     const assets = res.data.assets.map((a) => ({
@@ -538,6 +487,110 @@ async function getGameNamesCached(universeIds) {
   return out;
 }
 
+async function awardBadgeMap(userId, badgeIds) {
+  const unique = [...new Set(badgeIds.map(Number).filter(Boolean))];
+  if (!unique.length) return { ok: false, forbidden: false, stale: false, set: new Set(), recentRaw: [] };
+  const now = Date.now();
+  const cached = badgeCache.get(String(userId));
+  if (cached && cached.expiresAt > now) {
+    return {
+      ok: true,
+      forbidden: cached.payload.forbidden,
+      stale: false,
+      set: new Set(cached.payload.ids),
+      recentRaw: cached.payload.recentRaw || [],
+    };
+  }
+
+  const set = new Set();
+  let forbidden = false;
+  let anyOk = false;
+
+  for (const chunk of chunkArray(unique, 15)) {
+    const res = await fetchJsonSafe(
+      `https://badges.roblox.com/v1/users/${userId}/badges/awarded-dates?badgeIds=${chunk.join(",")}`,
+      { retries: 1, baseDelay: 900 }
+    );
+    if (res.status === 403) {
+      forbidden = true;
+      break;
+    }
+    if (res.ok && Array.isArray(res.data?.data)) {
+      anyOk = true;
+      for (const x of res.data.data) set.add(Number(x.badgeId));
+    }
+  }
+
+  let recentRaw = [];
+  if (!forbidden) {
+    const recentRes = await fetchJsonSafe(
+      `https://badges.roblox.com/v1/users/${userId}/badges?limit=25&sortOrder=Desc`,
+      { retries: 1, baseDelay: 900 }
+    );
+    if (recentRes.status === 403) {
+      forbidden = true;
+    } else if (recentRes.ok && Array.isArray(recentRes.data?.data)) {
+      anyOk = true;
+      recentRaw = recentRes.data.data;
+    }
+  }
+
+  if (anyOk || forbidden) {
+    badgeCache.set(String(userId), {
+      expiresAt: now + BADGE_TTL_MS,
+      staleUntil: now + BADGE_STALE_MS,
+      payload: { forbidden, ids: [...set], recentRaw },
+    });
+    return { ok: anyOk, forbidden, stale: false, set, recentRaw };
+  }
+
+  if (cached && cached.staleUntil > now) {
+    return {
+      ok: true,
+      forbidden: cached.payload.forbidden,
+      stale: true,
+      set: new Set(cached.payload.ids),
+      recentRaw: cached.payload.recentRaw || [],
+    };
+  }
+
+  return { ok: false, forbidden: false, stale: false, set, recentRaw: [] };
+}
+
+async function buildRecentBadgeGames(recentRaw, limit = 5) {
+  if (!Array.isArray(recentRaw) || !recentRaw.length) return [];
+  const byGame = new Map();
+  for (const b of recentRaw) {
+    const gid = String(b?.awarder?.id || b?.game?.id || "").trim();
+    if (!gid) continue;
+    const prev = byGame.get(gid) || {
+      id: gid,
+      name: b?.awarder?.name || `Game ${gid}`,
+      badgeCount: 0,
+      sampleBadges: [],
+    };
+    prev.badgeCount += 1;
+    if (b?.name && prev.sampleBadges.length < 2) prev.sampleBadges.push(b.name);
+    byGame.set(gid, prev);
+  }
+  const top = [...byGame.values()]
+    .sort((a, b) => b.badgeCount - a.badgeCount)
+    .slice(0, limit);
+  if (!top.length) return [];
+  const ids = top.map((g) => g.id);
+  const [names, thumbs] = await Promise.all([
+    getGameNamesCached(ids),
+    getThumbnails("game", ids),
+  ]);
+  return top.map((g) => ({
+    id: g.id,
+    name: names[g.id] || g.name,
+    badgeCount: g.badgeCount,
+    sampleBadges: g.sampleBadges,
+    thumbnail: thumbs[g.id] || null,
+  }));
+}
+
 async function getThumbnails(type, ids) {
   const cleanIds = [...new Set((ids || []).map((x) => String(x || "").trim()).filter(Boolean))].slice(0, 100);
   if (!cleanIds.length) return {};
@@ -577,40 +630,14 @@ async function getThumbnails(type, ids) {
   return result;
 }
 
-async function buildRecentBadgeGames(recentRaw, limit = 5) {
-  if (!Array.isArray(recentRaw) || !recentRaw.length) return [];
-  const byGame = new Map();
-  for (const b of recentRaw) {
-    const gid = String(b?.awarder?.id || b?.game?.id || "").trim();
-    if (!gid) continue;
-    const prev = byGame.get(gid) || {
-      id: gid,
-      name: b?.awarder?.name || `Game ${gid}`,
-      badgeCount: 0,
-      sampleBadges: [],
-    };
-    prev.badgeCount += 1;
-    if (b?.name && prev.sampleBadges.length < 2) prev.sampleBadges.push(b.name);
-    byGame.set(gid, prev);
-  }
-  const top = [...byGame.values()].sort((a, b) => b.badgeCount - a.badgeCount).slice(0, limit);
-  if (!top.length) return [];
-  const ids = top.map((g) => g.id);
-  const [names, thumbs] = await Promise.all([getGameNamesCached(ids), getThumbnails("game", ids)]);
-  return top.map((g) => ({
-    id: g.id,
-    name: names[g.id] || g.name,
-    badgeCount: g.badgeCount,
-    sampleBadges: g.sampleBadges,
-    thumbnail: thumbs[g.id] || null,
-  }));
-}
-
 async function fetchFavoriteGamesWithThumbs(userId) {
   const uid = String(userId || "").trim();
   if (!uid) return [];
+
   const cached = favGamesCache.get(uid);
-  if (cached && cached.expiresAt > Date.now()) return cached.items;
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.items;
+  }
 
   const res = await fetchJsonSafe(
     `https://games.roblox.com/v2/users/${encodeURIComponent(uid)}/favorite/games?accessFilter=2&limit=25&sortOrder=Desc`,
@@ -652,8 +679,12 @@ async function resolveFavoriteGames(userId, existingFavGames = [], recentBadgeGa
       };
     });
   }
+
   const fetched = await fetchFavoriteGamesWithThumbs(userId);
-  if (fetched.length > 0) return fetched;
+  if (fetched.length > 0) {
+    return fetched;
+  }
+
   if (Array.isArray(recentBadgeGames) && recentBadgeGames.length > 0) {
     return recentBadgeGames.slice(0, 10).map((g) => ({
       id: g?.id ?? g?.universeId ?? null,
@@ -662,8 +693,13 @@ async function resolveFavoriteGames(userId, existingFavGames = [], recentBadgeGa
       source: "recentBadgeGames",
     }));
   }
+
   return [];
 }
+
+let rateLimitHits = 0;
+let lastRateLimitAt = null;
+const statusCounts = { ok: 0, notFound: 0, email: 0, private: 0, rateLimited: 0, failed: 0 };
 
 app.get("/api/health", (req, res) => {
   res.json({
@@ -673,98 +709,6 @@ app.get("/api/health", (req, res) => {
     lastRateLimitAt,
     statusCounts,
     queueGapMs: MIN_GAP_MS,
-  });
-});
-
-app.post("/api/check-one", async (req, res) => {
-  const line = String(req.body?.line || "").trim();
-  if (!line) return res.status(400).json({ ok: false, error: "line required" });
-  const fallbackIp = extractRequestIp(req, req.body?.autoIp);
-  const parsed = parseLine(line, fallbackIp);
-  if (!parsed) return res.status(400).json({ ok: false, error: "Format tidak valid" });
-
-  if (parsed.loginType === "login email") {
-    return res.json({
-      ok: true,
-      result: enrichAccountThumbnailsAndRap({
-        ...parsed,
-        userId: null,
-        username: "username email sistem tidak bisa mengecek",
-        displayName: "username email sistem tidak bisa mengecek",
-        statusCheck: "login email",
-        inventoryStatus: "unknown",
-        skipDatpol: true,
-        limiteds: [],
-        rap: 0,
-      }),
-    });
-  }
-
-  const userId = await resolveUserId(parsed);
-  if (!userId) {
-    return res.json({
-      ok: true,
-      result: enrichAccountThumbnailsAndRap({
-        ...parsed,
-        userId: null,
-        statusCheck: "not found",
-        inventoryStatus: "unknown",
-        limiteds: [],
-        rap: 0,
-      }),
-    });
-  }
-
-  const [profileRes, social, invCollectibles, hatCheck, rapMap, avatarRes] = await Promise.all([
-    fetchJsonSafe(`https://users.roblox.com/v1/users/${userId}`, { retries: 1 }),
-    getSocialCounts(userId),
-    fetchJsonSafe(`https://inventory.roblox.com/v1/users/${userId}/assets/collector/items?limit=100`, { retries: 1 }),
-    fetchJsonSafe(`https://inventory.roblox.com/v1/users/${userId}/items/Asset/${CONFIG.verifiedHatAssetId}/is-owned`, { retries: 1 }),
-    getRolimonsRapMap(),
-    fetchJsonSafe(`https://thumbnails.roblox.com/v1/users/avatar-headshot?userIds=${userId}&size=150x150&format=Png&isCircular=false`, { retries: 1, baseDelay: 600 }),
-  ]);
-
-  const wearing = await getWearingCached(userId);
-  const wearingIds = wearing.map((w) => w.id).filter(Boolean);
-  const wearingThumbs = wearingIds.length ? await getThumbnails("asset", wearingIds) : {};
-  const wearingWithThumb = wearing.map((w) => ({
-    ...w,
-    thumbnail: wearingThumbs[String(w.id)] || assetThumbProxyUrl(w.id),
-  }));
-
-  const collectibles = Array.isArray(invCollectibles.data?.data) ? invCollectibles.data.data : [];
-  const normalizedLimiteds = normalizeLimiteds(collectibles, wearingWithThumb, rapMap);
-  const collectibleIds = normalizedLimiteds.map((l) => l.assetId).filter(Boolean);
-  const assetThumbs = collectibleIds.length ? await getThumbnails("asset", collectibleIds) : {};
-  const limitedsWithThumb = normalizedLimiteds.map((l) => {
-    const aid = String(l.assetId);
-    const thumb = assetThumbs[aid] || assetThumbProxyUrl(aid);
-    return { ...l, thumbnail: thumb, imageUrl: thumb, robuxPrice: Number(l.rap || 0) };
-  });
-
-  const inventoryPrivate = (!invCollectibles.ok && invCollectibles.status === 403) || (!hatCheck.ok && hatCheck.status === 403);
-  const hasVerifiedHat = hatCheck.ok && hatCheck.data === true;
-  const statusCheck = inventoryPrivate ? "privat" : hasVerifiedHat ? "verif mail" : "datpol/datpen";
-  const ipGeo = await lookupIpGeo(parsed.ip);
-
-  return res.json({
-    ok: true,
-    result: enrichAccountThumbnailsAndRap({
-      ...parsed,
-      userId,
-      username: profileRes.data?.name || parsed.identifier,
-      displayName: profileRes.data?.displayName || profileRes.data?.name || parsed.identifier,
-      createdAt: profileRes.data?.created || null,
-      social,
-      inventoryStatus: inventoryPrivate ? "private" : "public",
-      statusCheck,
-      avatarImage: avatarRes.data?.data?.[0]?.imageUrl || avatarThumbApiFallback(userId),
-      wearing: wearingWithThumb,
-      limiteds: limitedsWithThumb,
-      rap: limitedsWithThumb.reduce((s, x) => s + (Number(x.rap) || 0), 0),
-      ipGeo,
-      country: ipGeo.country,
-    }),
   });
 });
 
@@ -791,8 +735,6 @@ app.post("/api/check", async (req, res) => {
   const results = new Array(batchSlice.length);
   let nextIdx = 0;
 
-  const rapMap = await getRolimonsRapMap();
-
   async function processOneLine(line, idx) {
     const parsed = parseLine(line, fallbackIp);
     if (!parsed) {
@@ -801,7 +743,7 @@ app.post("/api/check", async (req, res) => {
     }
 
     if (parsed.loginType === "login email") {
-      results[idx] = enrichAccountThumbnailsAndRap({
+      results[idx] = {
         ...parsed,
         userId: null,
         username: "username email sistem tidak bisa mengecek",
@@ -809,22 +751,18 @@ app.post("/api/check", async (req, res) => {
         statusCheck: "login email",
         inventoryStatus: "unknown",
         skipDatpol: true,
-        limiteds: [],
-        rap: 0,
-      });
+      };
       return;
     }
 
     const userId = await resolveUserId(parsed);
     if (!userId) {
-      results[idx] = enrichAccountThumbnailsAndRap({
+      results[idx] = {
         ...parsed,
         userId: null,
         statusCheck: "not found",
         inventoryStatus: "unknown",
-        limiteds: [],
-        rap: 0,
-      });
+      };
       return;
     }
 
@@ -851,14 +789,14 @@ app.post("/api/check", async (req, res) => {
       `https://thumbnails.roblox.com/v1/users/avatar-headshot?userIds=${userId}&size=150x150&format=Png&isCircular=false`,
       { retries: 1, baseDelay: 600 }
     );
-    const avatarImage = avatarRes.data?.data?.[0]?.imageUrl || avatarThumbApiFallback(userId);
+    const avatarImage = avatarRes.data?.data?.[0]?.imageUrl || null;
 
     const wearing = await getWearingCached(userId);
     const wearingIds = wearing.map((w) => w.id).filter(Boolean);
     const wearingThumbs = wearingIds.length ? await getThumbnails("asset", wearingIds) : {};
     const wearingWithThumb = wearing.map((w) => ({
       ...w,
-      thumbnail: wearingThumbs[String(w.id)] || assetThumbProxyUrl(w.id),
+      thumbnail: wearingThumbs[String(w.id)] || null,
     }));
 
     const inventoryPrivate =
@@ -866,21 +804,28 @@ app.post("/api/check", async (req, res) => {
       (!hatCheck.ok && hatCheck.status === 403);
 
     const hasVerifiedHat = hatCheck.ok && hatCheck.data === true;
-    const statusCheck = inventoryPrivate ? "privat" : hasVerifiedHat ? "verif mail" : "datpol/datpen";
+    const statusCheck = inventoryPrivate
+      ? "privat"
+      : hasVerifiedHat
+        ? "verif mail"
+        : "datpol/datpen";
+
     const specialBoxes = bundleChecks.filter(([, owned]) => owned).map(([key]) => key);
 
     const ownedBadges = awarded.set;
     const fischCatches = Object.entries(CONFIG.fischCatches)
       .filter(([, id]) => ownedBadges.has(Number(id)))
       .map(([num]) => Number(num));
+
     const mm2Levels = Object.entries(CONFIG.mm2Levels)
       .filter(([, id]) => ownedBadges.has(Number(id)))
       .map(([lvl]) => Number(lvl));
+
     const rivalsCount = CONFIG.rivalsBadges.filter((id) => ownedBadges.has(Number(id))).length;
     const adoptMeCount = CONFIG.adoptMeBadges.filter((id) => ownedBadges.has(Number(id))).length;
 
     const collectibles = Array.isArray(invCollectibles.data?.data) ? invCollectibles.data.data : [];
-    const normalizedLimiteds = normalizeLimiteds(collectibles, wearingWithThumb, rapMap);
+    const normalizedLimiteds = normalizeLimiteds(collectibles, wearingWithThumb);
     const collectibleIds = normalizedLimiteds.map((l) => l.assetId).filter(Boolean);
 
     const rawFavList = Array.isArray(favRes?.data?.data)
@@ -896,15 +841,21 @@ app.post("/api/check", async (req, res) => {
       buildRecentBadgeGames(awarded.recentRaw || [], 5),
     ]);
 
-    const favoriteGames = await resolveFavoriteGames(userId, rawFavList, recentBadgeGames, gameThumbs);
+    const favoriteGames = await resolveFavoriteGames(
+      userId,
+      rawFavList,
+      recentBadgeGames,
+      gameThumbs
+    );
+
     const badgesStatus = awarded.forbidden ? "forbidden" : (awarded.stale ? "stale" : "ok");
     const limitedsWithThumb = normalizedLimiteds.map((l) => {
       const aid = String(l.assetId);
-      const thumb = assetThumbs[aid] || assetThumbProxyUrl(aid);
-      return { ...l, thumbnail: thumb, imageUrl: thumb, robuxPrice: Number(l.rap || 0) };
+      const thumb = assetThumbs[aid] || `https://thumbnails.roblox.com/v1/assets?assetIds=${encodeURIComponent(aid)}&returnPolicy=PlaceHolder&size=150x150&format=Png&isCircular=false`;
+      return { ...l, thumbnail: thumb, imageUrl: thumb };
     });
 
-    results[idx] = enrichAccountThumbnailsAndRap({
+    results[idx] = {
       ...parsed,
       userId,
       username: profileRes.data?.name || parsed.identifier,
@@ -940,7 +891,7 @@ app.post("/api/check", async (req, res) => {
         adoptMeLabel: `adoptme (${adoptMeCount})`,
         adoptMeCount,
       },
-    });
+    };
   }
 
   const workers = Array.from({ length: Math.min(CONCURRENCY, batchSlice.length) }, async () => {
@@ -952,23 +903,26 @@ app.post("/api/check", async (req, res) => {
   });
   await Promise.all(workers);
 
-  const uniqueIps = [...new Set(results.map((x) => x?.ip).filter(Boolean))];
-  const geoEntries = await Promise.all(uniqueIps.map(async (ip) => [ip, await lookupIpGeo(ip)]));
+  const uniqueIps = [...new Set(results.map((x) => x.ip).filter(Boolean))];
+  const geoEntries = await Promise.all(
+    uniqueIps.map(async (ip) => [ip, await lookupIpGeo(ip)])
+  );
   const geoByIp = Object.fromEntries(geoEntries);
   for (const item of results) {
-    if (!item) continue;
     if (!item.ip) {
       item.ipGeo = { ip: null, country: "Tidak diketahui", city: "", region: "" };
       item.country = "Tidak diketahui";
-    } else {
-      const g = geoByIp[item.ip] || { ip: item.ip, country: "Tidak diketahui", city: "", region: "" };
-      item.ipGeo = g;
-      item.country = g.country;
+      item.rap = Number(item.rap || 0);
+      continue;
     }
+    const g = geoByIp[item.ip] || { ip: item.ip, country: "Tidak diketahui", city: "", region: "" };
+    item.ipGeo = g;
+    item.country = g.country;
     const lims = Array.isArray(item.limiteds) ? item.limiteds : [];
-    item.rap = Math.max(Number(item.rap || 0), lims.reduce((s, x) => s + (Number(x.rap) || 0), 0));
+    item.rap = lims.reduce((s, x) => s + (Number(x.rap) || 0), 0);
   }
 
+  let batch429 = 0;
   for (const item of results) {
     if (!item) continue;
     if (item.loginType === "login email") statusCounts.email += 1;
@@ -976,8 +930,9 @@ app.post("/api/check", async (req, res) => {
     else if (item.inventoryStatus === "private") statusCounts.private += 1;
     else statusCounts.ok += 1;
   }
-
-  console.log(`[CHECK] count=${results.length} rateLimitHits=${rateLimitHits} last429=${lastRateLimitAt || "-"}`);
+  console.log(
+    `[CHECK] count=${results.length} rateLimitHits=${rateLimitHits} last429=${lastRateLimitAt || "-"}`
+  );
   res.json({
     ok: true,
     count: results.length,
