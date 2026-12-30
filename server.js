@@ -294,7 +294,7 @@ const FAV_GAMES_TTL_MS = 5 * 60 * 1000;
 
 let robloxQueue = Promise.resolve();
 let lastRobloxCall = 0;
-const MIN_GAP_MS = 500; // minimal jeda antar request Roblox dari VPS (dioptimalkan untuk 100+ akun)
+const MIN_GAP_MS = 220; // dipercepat untuk cek per akun
 
 function enqueueRoblox(fn) {
   const run = robloxQueue.then(async () => {
@@ -692,7 +692,7 @@ app.post("/api/check", async (req, res) => {
   ];
 
   const batchSlice = lines.slice(0, 200);
-  const CONCURRENCY = 6;
+  const CONCURRENCY = 10;
   const results = new Array(batchSlice.length);
   let nextIdx = 0;
 
