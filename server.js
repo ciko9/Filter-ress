@@ -1051,9 +1051,3 @@ app.post("/api/check", async (req, res) => {
 app.listen(PORT, "127.0.0.1", () => {
   console.log(`Checker API running on http://127.0.0.1:${PORT}`);
 });
-```[cite: 6]
-
-### Cara Pasang & Tes Singkat
-1. Timpa `/opt/filter-ress-api/server.js` dengan kode di atas, lalu cek syntax:
-   ```bash
-   node --check /opt/filter-ress-api/server.js
