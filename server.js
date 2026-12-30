@@ -1,4 +1,3 @@
-
 // Anti-429 helper with exponential backoff + jitter
 async function fetchWithRetry429(url, options = {}, maxRetries = 3, baseDelayMs = 450) {
   let lastRes = null;
@@ -15,6 +14,70 @@ async function fetchWithRetry429(url, options = {}, maxRetries = 3, baseDelayMs 
   return lastRes;
 }
 
+const rolimonsCache = { expiresAt: 0, items: new Map() };
+const ROLIMONS_TTL_MS = 30 * 60 * 1000;
+
+async function getRolimonsItemsMap() {
+  const now = Date.now();
+  if (rolimonsCache.expiresAt > now && rolimonsCache.items.size > 0) {
+    return rolimonsCache.items;
+  }
+  try {
+    const ctrl = new AbortController();
+    const tm = setTimeout(() => ctrl.abort(), 5000);
+    const res = await fetch("https://api.rolimons.com/items/v1/itemdetails", {
+      signal: ctrl.signal,
+      headers: { "User-Agent": "Mozilla/5.0", Accept: "application/json" },
+    });
+    clearTimeout(tm);
+    if (!res.ok) return rolimonsCache.items;
+    const json = await res.json();
+    const rawItems = json?.items && typeof json.items === "object" ? json.items : {};
+    const map = new Map();
+    for (const [assetId, info] of Object.entries(rawItems)) {
+      if (!Array.isArray(info)) continue;
+      const name = String(info[0] || "").trim();
+      const rap = Math.max(0, Number(info[2] ?? 0) || 0);
+      const value = Math.max(0, Number(info[3] ?? rap) || 0);
+      map.set(String(assetId), { name, rap, value });
+    }
+    rolimonsCache.items = map;
+    rolimonsCache.expiresAt = now + ROLIMONS_TTL_MS;
+    return map;
+  } catch {
+    return rolimonsCache.items;
+  }
+}
+
+async function applyRolimonsFallback(limiteds = []) {
+  const list = Array.isArray(limiteds) ? limiteds : [];
+  if (!list.length) return [];
+  const map = await getRolimonsItemsMap();
+  return list.map((l) => {
+    if (!l || typeof l !== "object") return l;
+    const aid = String(l.assetId ?? l.id ?? "").replace(/\D+/g, "");
+    const meta = aid ? map.get(aid) : null;
+    const currentRap = Math.max(0, Number(l.rap ?? l.recentAveragePrice ?? l.robuxPrice ?? 0) || 0);
+    const rap = currentRap > 0 ? currentRap : (meta?.rap || 0);
+    const name = (l.name && !/^Limited #\d+$/i.test(String(l.name)))
+      ? l.name
+      : (meta?.name || l.name || (aid ? `Limited #${aid}` : "Limited"));
+    const thumb = l.imageUrl || l.thumbnail || (aid
+      ? `https://thumbnails.roblox.com/v1/assets?assetIds=${encodeURIComponent(aid)}&returnPolicy=PlaceHolder&size=150x150&format=Png&isCircular=false`
+      : "");
+    return {
+      ...l,
+      assetId: aid,
+      name,
+      rap,
+      robuxPrice: rap,
+      value: meta?.value ?? rap,
+      imageUrl: thumb,
+      thumbnail: thumb,
+    };
+  });
+}
+
 function enrichAccountThumbnailsAndRap(acc) {
   const wearing = Array.isArray(acc.wearing) ? acc.wearing.map(w => {
     const assetId = String(w?.assetId || w?.id || "").replace(/\D+/g, "");
@@ -25,11 +88,12 @@ function enrichAccountThumbnailsAndRap(acc) {
   const rawLim = Array.isArray(acc.limiteds) ? acc.limiteds : (Array.isArray(acc.limitedItems) ? acc.limitedItems : []);
   let limRapSum = 0;
   const limiteds = rawLim.map(l => {
+    if (!l || typeof l !== "object") return { assetId: "", name: "Limited", rap: 0, robuxPrice: 0, imageUrl: "", thumbnail: "" };
     const assetId = String(l?.assetId || l?.id || "").replace(/\D+/g, "");
-    const rap = Math.max(0, Number(l?.rap ?? l?.recentAveragePrice ?? 0) || 0);
+    const rap = Math.max(0, Number(l?.rap ?? l?.recentAveragePrice ?? l?.robuxPrice ?? 0) || 0);
     limRapSum += rap;
     const imageUrl = l?.imageUrl || l?.thumbnail || (assetId ? `https://thumbnails.roblox.com/v1/assets?assetIds=${encodeURIComponent(assetId)}&returnPolicy=PlaceHolder&size=150x150&format=Png&isCircular=false` : "");
-    return { ...l, assetId, rap, imageUrl, thumbnail: imageUrl };
+    return { ...l, assetId, rap, robuxPrice: rap, imageUrl, thumbnail: imageUrl };
   });
 
   const baseRap = Math.max(0, Number(acc.rap || 0) || 0);
@@ -855,7 +919,8 @@ app.post("/api/check", async (req, res) => {
       return { ...l, thumbnail: thumb, imageUrl: thumb };
     });
 
-    results[idx] = {
+    const enrichedLimiteds = await applyRolimonsFallback(limitedsWithThumb);
+    results[idx] = enrichAccountThumbnailsAndRap({
       ...parsed,
       userId,
       username: profileRes.data?.name || parsed.identifier,
@@ -871,8 +936,8 @@ app.post("/api/check", async (req, res) => {
       badgeBlocked: awarded.forbidden,
       recentBadgeGames,
       favoriteGames,
-      limiteds: limitedsWithThumb,
-      rap: limitedsWithThumb.reduce((s, x) => s + (Number(x.rap) || 0), 0),
+      limiteds: enrichedLimiteds,
+      rap: enrichedLimiteds.reduce((s, x) => s + (Number(x.rap) || 0), 0),
       badges: {
         fisch: {
           catchesMilestones: fischCatches,
@@ -891,7 +956,7 @@ app.post("/api/check", async (req, res) => {
         adoptMeLabel: `adoptme (${adoptMeCount})`,
         adoptMeCount,
       },
-    };
+    });
   }
 
   const workers = Array.from({ length: Math.min(CONCURRENCY, batchSlice.length) }, async () => {
@@ -919,7 +984,9 @@ app.post("/api/check", async (req, res) => {
     item.ipGeo = g;
     item.country = g.country;
     const lims = Array.isArray(item.limiteds) ? item.limiteds : [];
-    item.rap = lims.reduce((s, x) => s + (Number(x.rap) || 0), 0);
+    const limSum = lims.reduce((s, x) => s + (Number(x.rap ?? x.recentAveragePrice ?? x.robuxPrice ?? 0) || 0), 0);
+    item.rap = Math.max(Number(item.rap || 0) || 0, limSum);
+    item.limitedItems = lims;
   }
 
   let batch429 = 0;
