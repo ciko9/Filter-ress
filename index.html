@@ -3154,6 +3154,38 @@ function syncPatchEditorInputs(){
     }, totalMs);
   }
 })();
+
+async function checkOneAccount(line, autoIp = "") {
+  const ip = autoIp || (typeof autoDetectClientIp === "function" ? await autoDetectClientIp() : "127.0.0.1");
+  let lastErr = null;
+  for (let attempt = 0; attempt <= 2; attempt++) {
+    try {
+      const resp = await fetch("/api/check-one", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ line, autoIp: ip })
+      });
+      if (resp.status === 429) {
+        await new Promise(r => setTimeout(r, 450 * Math.pow(2, attempt) + Math.floor(Math.random() * 150)));
+        continue;
+      }
+      const data = await resp.json();
+      if (resp.ok && data && data.ok && (data.result || data.results?.[0])) {
+        const resObj = data.result || data.results[0];
+        const lim = Array.isArray(resObj.limiteds) ? resObj.limiteds : (Array.isArray(resObj.limitedItems) ? resObj.limitedItems : []);
+        const limSum = lim.reduce((s, x) => s + (Number(x?.rap || 0) || 0), 0);
+        resObj.rap = Math.max(Number(resObj.rap || 0) || 0, limSum);
+        return resObj;
+      }
+      lastErr = new Error(data?.error || `HTTP ${resp.status}`);
+    } catch (e) {
+      lastErr = e;
+      await new Promise(r => setTimeout(r, 350 * (attempt + 1)));
+    }
+  }
+  return typeof buildFallbackAccountResult === "function" ? buildFallbackAccountResult(line, ip, 0) : { raw: line, rap: 0 };
+}
+
 </script>
 </body>
 </html>
