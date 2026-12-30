@@ -657,7 +657,7 @@
         </div>
       </div>
       <div class="mini-4">
-        <div class="m"><div class="n" id="statOk">0</div><div class="l">Total Akun Valid</div></div>
+        <div class="m"><div class="n" id="statOk">0</div><div class="l">Total Seluruh Akun di Cek</div></div>
         <div class="m"><div class="n" id="itemHeadless">0</div><div class="l">Headless</div></div>
         <div class="m"><div class="n" id="itemMalvinius">0</div><div class="l">Malvi</div></div>
         <div class="m"><div class="n" id="itemKorblox">0</div><div class="l">Korblox</div></div>
@@ -1559,9 +1559,15 @@ function closeUserQuickBox(){ document.getElementById("userQuickBox")?.classList
 
 const LiveScreen = {
   logs: [],
+  currentUser: "",
   show(){ document.getElementById("liveScreenPanel")?.classList.add("show"); },
-  clearLogs(){ this.logs = []; this.render(); },
+  clearLogs(){ this.logs = []; this.currentUser = ""; this.render(); },
   setSlot(txt){ this.show(); const el = document.getElementById("liveSlots"); if (el) el.textContent = txt; },
+  setCurrent(u, status="CHECKING"){
+    this.currentUser = String(u || "").trim();
+    const label = this.currentUser ? `@${this.currentUser}` : "IDLE";
+    this.setSlot(`W1 · ${status} · ${label}`);
+  },
   push(u, st){ this.show(); this.logs.unshift({ time: new Date().toLocaleTimeString("id-ID",{hour12:false}), u, st }); this.render(); },
   render(){
     const el = document.getElementById("liveFeed"); if (!el) return;
@@ -1768,15 +1774,17 @@ async function runFilter(){
   upsertActiveCheck({ userId: u.id, userName: u.name, done: 0, total: lines.length });
 
   try {
-    for (let i = 0; i < lines.length; i += 10) {
-      const chunk = lines.slice(i, i + 10);
+    const CHUNK_SIZE = lines.length >= 100 ? 25 : 10;
+    for (let i = 0; i < lines.length; i += CHUNK_SIZE) {
+      const chunk = lines.slice(i, i + CHUNK_SIZE);
       const doneCount = Math.min(i + chunk.length, lines.length);
       const pct = Math.round((doneCount / lines.length) * 100);
-      document.getElementById("progStatus").textContent = `Batch ${i+1}–${doneCount} / ${lines.length} · Terpotong ${deductedTokens} 🪙`;
+      const firstU = String(chunk[0] || "").split(":")[0].trim() || "-";
+      document.getElementById("progStatus").textContent = `Batch ${i+1}–${doneCount} / ${lines.length} · @${firstU} · Terpotong ${deductedTokens} 🪙`;
       document.getElementById("progPct").textContent = pct + "%";
       document.getElementById("progFill").style.width = pct + "%";
-      upsertActiveCheck({ userId: u.id, userName: u.name, done: doneCount, total: lines.length });
-      LiveScreen.setSlot(`W1 · SCAN (${chunk.length})`);
+      upsertActiveCheck({ userId: u.id, userName: `${u.name} (@${firstU})`, done: doneCount, total: lines.length });
+      LiveScreen.setCurrent(firstU, `SCAN ${chunk.length}`);
 
       const autoIp = await autoDetectClientIp();
       let backendResults = [];
@@ -1797,22 +1805,27 @@ async function runFilter(){
       for (const r of backendResults) {
         const p = (r.raw || "").split(":");
         const boxes = Array.isArray(r.specialBoxes) ? r.specialBoxes : [];
-        const statusCheck = r.statusCheck || "-";
-        const isPrivat = statusCheck === "privat" || r.inventoryStatus === "private";
-        const isVerif = statusCheck === "verif mail";
+        const rawFirst = String(p[0] || "").trim();
+        const isEmailLogin = r.loginType === "login email" || r.statusCheck === "login email" || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawFirst);
+        const statusCheck = isEmailLogin ? "login email" : (r.statusCheck || "-");
+        const isPrivat = !isEmailLogin && (statusCheck === "privat" || r.inventoryStatus === "private");
+        const isVerif = !isEmailLogin && statusCheck === "verif mail";
         const favorites = Array.isArray(r.favoriteGames) ? r.favoriteGames.map(g => ({ id:g.id, name:g.name, imageUrl:resolveGameThumb(g) })) : [];
         const rawLim = Array.isArray(r.limiteds) ? r.limiteds : (Array.isArray(r.limitedItems) ? r.limitedItems : (Array.isArray(r.collectibles) ? r.collectibles : []));
         const limitedItems = rawLim.map(l => ({ assetId:String(l.assetId||l.id||''), name:l.name||`Limited #${l.assetId||l.id||''}`, imageUrl:resolveLimitedThumb(l), rap:Number(l.rap||l.recentAveragePrice||0) }));
         const ipGeo = r.ipGeo || null;
         const countryLabel = ipGeo?.country || r.country || null;
         const computedRap = Number(r.rap || limitedItems.reduce((s, x) => s + (Number(x.rap) || 0), 0) || 0);
+        const displayUsername = isEmailLogin ? "username email sistem tidak bisa mengecek" : (r.username || rawFirst || "-");
+        LiveScreen.setCurrent(displayUsername, statusCheck.toUpperCase());
         all.push({
-          status: "OK",
+          status: isEmailLogin ? "EMAIL" : "OK",
           statusCheck,
-          inventoryStatus: r.inventoryStatus || "public",
+          skipDatpol: isEmailLogin,
+          inventoryStatus: isEmailLogin ? "unknown" : (r.inventoryStatus || "public"),
           raw: r.raw || "",
-          username: r.username || p[0] || "-",
-          displayName: r.displayName || r.username || p[0] || "-",
+          username: displayUsername,
+          displayName: displayUsername,
           password: r.passwordMasked || p[1] || "-",
           ip: r.ip || p[2] || "-",
           userId: r.userId || null,
@@ -2187,12 +2200,15 @@ function isVerifiedMailAccount(r){
 }
 
 function getMailBadge(r){
+  if (r?.skipDatpol || r?.statusCheck === "login email") {
+    return { cls: "blue", txt: "Email Login", proof: "" };
+  }
   const proof = detectVerifiedMailHat(r);
   if (r?.datver || r?.verifiedMail || r?.datpolStatus === "VERIFIED_MAIL" || proof) {
     return { cls: "green", txt: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" aria-hidden="true" style="display:inline-block;vertical-align:-1px;margin-right:3px"><rect x="3" y="5" width="18" height="14" rx="2" stroke="currentColor" stroke-width="2.2"/><path d="m4 7 8 6 8-6" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>Verif Mail', proof, htmlSafe: true };
   }
-  if (isInventoryPrivateAccount(r)) {
-    return { cls: "red", txt: "🔒 Inv Private", proof: "" };
+  if (isInventoryPrivateAccount(r) || r?.statusCheck === "privat" || r?.inventoryStatus === "private") {
+    return { cls: "red", txt: "privat", proof: "" };
   }
   return { cls: "amber", txt: "🟡 Datpol / Datpen", proof: "" };
 }
@@ -2377,7 +2393,13 @@ function renderStok(){
     const mark = r.mark||"none", mb = getMailBadge(r), favs = Array.isArray(r.favoriteGames)?r.favoriteGames:[];
     const limitedItems = Array.isArray(r.limitedItems)?r.limitedItems:[];
     const bd = r.badges || {};
-    const statusPill = r.statusCheck === "verif mail" ? '<span class="pill green">📧 Verif Mail</span>' : r.statusCheck === "privat" ? '<span class="pill blue">🔒 Privat</span>' : '<span class="pill amber">📭 Datpol/Datpen</span>';
+    const statusPill = r.skipDatpol || r.statusCheck === "login email"
+      ? '<span class="pill blue">📧 Email Login</span>'
+      : r.statusCheck === "verif mail"
+        ? '<span class="pill green">📧 Verif Mail</span>'
+        : (r.statusCheck === "privat" || r.inventoryStatus === "private")
+          ? '<span class="pill red">🔒 privat</span>'
+          : '<span class="pill amber">📭 Datpol/Datpen</span>';
     const specials = [r.malvinius?'<span class="pill blue">🧿 Malvinius</span>':"", r.hasKorblox?'<span class="pill purple">☠️ Korblox</span>':"", r.hasHeadless?'<span class="pill green">🎃 Headless</span>':""].filter(Boolean);
     const recentGames = Array.isArray(r.recentBadgeGames) ? r.recentBadgeGames.slice(0,5) : [];
     const recentGameChips = recentGames.map(g => {
@@ -2423,7 +2445,7 @@ function renderStok(){
       <div class="sk-ip"><span>${c.flag} <b>${esc(c.name)}${r.ipGeo?.city ? `, ${esc(r.ipGeo.city)}` : ""}</b></span><span style="color:var(--muted);font-family:monospace">IP: ${esc(r.ip||"-")}</span></div>
       <div class="sk-row-inline">${statusPill}${socialChips}${specials.join("")}${badgeChips}</div>
       <div class="sk-row-inline"><span style="font-size:10px;color:var(--muted);font-weight:800">BADGE:</span>${badgeRowHtml}</div>
-      ${limitedItems.length?`<div class="sk-row-inline"><span style="font-size:10px;color:var(--muted);font-weight:800">LIMITED (${limitedItems.length}):</span>${limitedItems.slice(0,5).map(it=>`<span class="sk-fav-chip">${esc(it.name||"Item")}</span>`).join("")}${limitedItems.length>5?`<span class="sk-fav-chip">+${limitedItems.length-5}</span>`:""}</div>`:""}
+      ${limitedItems.length?`<div class="sk-row-inline"><span style="font-size:10px;color:var(--muted);font-weight:800">LIMITED (${limitedItems.length}):</span>${limitedItems.slice(0,5).map(it=>{const th=safeUrl(resolveLimitedThumb(it));return `<span class="sk-fav-chip">${th?`<img class="sk-thumb-mini" src="${th}" data-retry="0" data-kind="asset" data-id="${esc(it.assetId||'')}" onerror="handleImgError(this,'','asset','${esc(it.assetId||'')}')">`:""}${esc(it.name||"Item")}</span>`;}).join("")}${limitedItems.length>5?`<span class="sk-fav-chip">+${limitedItems.length-5}</span>`:""}</div>`:""}
       <div class="sk-btns"><button class="sk-btn primary" data-copy="${esc(r.username||'')}">Copy USN</button><button class="sk-btn" data-copy="${esc(r.password||'')}">Copy PW</button></div>
       <div class="sk-actions">
         <button class="sk-act ${mark==='valid'?'chosen-valid':''}" data-mark="valid" data-id="${r.id}"><svg viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="2.2"/><path d="M8 12.5l2.6 2.6L16.5 9.2" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>VALID</span></button>
