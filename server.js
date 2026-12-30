@@ -71,33 +71,87 @@ const CONFIG = {
 const OPEN_CLOUD_API_KEY = process.env.OPEN_CLOUD_API_KEY || "/RJ4t+pYYUSDyMDu9i4sKG8c1QfNAM9o1vsY6Hpwdgrxg1z4ZXlKaGJHY2lPaUpTVXpJMU5pSXNJbXRwWkNJNkluTnBaeTB5TURJeExUQTNMVEV6VkRFNE9qVXhPalE1V2lJc0luUjVjQ0k2SWtwWFZDSjkuZXlKaGRXUWlPaUpTYjJKc2IzaEpiblJsY201aGJDSXNJbWx6Y3lJNklrTnNiM1ZrUVhWMGFHVnVkR2xqWVhScGIyNVRaWEoyYVdObElpd2lZbUZ6WlVGd2FVdGxlU0k2SWk5U1NqUjBLM0JaV1ZWVFJIbE5SSFU1YVRSelMwYzRZekZSWms1QlRUbHZNWFp6V1RaSWNIZGtaM0o0WnpGNk5DSXNJbTkzYm1WeVNXUWlPaUk1TkRneE5EUTBPVEF5SWl3aVpYaHdJam94TnprNE5UazRORFEyTENKcFlYUWlPakUzT1RnMU9UUTRORFlzSW01aVppSTZNVGM1T0RVNU5EZzBObjAuYkIwcWcxT0Jzb0ItVFgxbUxTcE9nbFVrdWtsMTFNNUF3TTJHVzZtazdFQ2lvQjVJWVdZWlNsQ1V2YjY3WmNCUVJ3YUdVSUl5b09IVXlmNk1mX2ZpRW1OWUhSTUtKMmtzYVNXSTRYbFVsc2tLNHd6d2sxWFJRVTJmR1ZOcnF1ejJveGRReEZkRTc1ZXlmT2ZadVhIakgwcDRCUnRoQ3V4R0J4Tm1PNkpuODdSbloybmx5TFV3V18zZXNQN2tDSmhzM0dCOTZ1VzcxQUFQZnB4MjlIQ1FCVHhYdFRILUhxRHFGZDJaV0pDWHNuX3lWVUlrWGI2UkwxQUE3NGJJZm9ZSzlEU2gyVWljMkUxWkFGNFFVemd0ZjJJLWVYT05sOVhHdXdtTXpuYTFJc0NOZXM1dkNidk1Rc3Z4N0dTVHdDV3ExOFpzSEJpaWFIR1VDWWg1akdoTV9n";
 
 async function fetchBadgesOpenCloud(userId, badgeIdsWanted) {
-  const wanted = new Set(badgeIdsWanted.map(Number).filter(Boolean));
+  const uid = String(userId || "").trim();
+  const wanted = new Set((badgeIdsWanted || []).map(Number).filter(Boolean));
+  const now = Date.now();
+  const cached = badgeCache.get(uid);
+  if (cached && cached.expiresAt > now) {
+    const filtered = new Set();
+    for (const id of cached.payload.ids || []) {
+      if (wanted.has(Number(id))) filtered.add(Number(id));
+    }
+    return {
+      ok: true,
+      forbidden: Boolean(cached.payload.forbidden),
+      stale: false,
+      set: filtered,
+      recentRaw: cached.payload.recentRaw || [],
+    };
+  }
+
   const owned = new Set();
+  const recentRaw = [];
   let pageToken = "";
+  let pages = 0;
+  const MAX_PAGES = 12;
   const baseUrl = `https://apis.roblox.com/cloud/v2/users/${userId}/inventory-items`;
   const headers = { "x-api-key": OPEN_CLOUD_API_KEY };
 
   try {
-    while (true) {
+    while (pages < MAX_PAGES) {
+      pages += 1;
       const params = new URLSearchParams({ filter: "badges=true", maxPageSize: "100" });
       if (pageToken) params.set("pageToken", pageToken);
-      const res = await fetch(`${baseUrl}?${params}`, { headers });
-      if (!res.ok) return { ok: false, forbidden: res.status === 403, stale: false, set: new Set(), recentRaw: [] };
+      const ctrl = new AbortController();
+      const tm = setTimeout(() => ctrl.abort(), 5000);
+      const res = await fetch(`${baseUrl}?${params}`, { headers, signal: ctrl.signal });
+      clearTimeout(tm);
+      if (!res.ok) {
+        if (cached && cached.staleUntil > now) {
+          const filtered = new Set();
+          for (const id of cached.payload.ids || []) if (wanted.has(Number(id))) filtered.add(Number(id));
+          return { ok: true, forbidden: Boolean(cached.payload.forbidden), stale: true, set: filtered, recentRaw: cached.payload.recentRaw || [] };
+        }
+        return { ok: false, forbidden: res.status === 403, stale: false, set: new Set(), recentRaw: [] };
+      }
       const data = await res.json();
       for (const item of data.inventoryItems || []) {
         const badgeId = Number(item?.badgeDetails?.badgeId);
-        if (badgeId) owned.add(badgeId);
+        if (badgeId) {
+          owned.add(badgeId);
+          if (recentRaw.length < 40) {
+            recentRaw.push({
+              id: badgeId,
+              name: item?.badgeDetails?.name || item?.assetDetails?.name || `Badge ${badgeId}`,
+              awarder: {
+                id: item?.badgeDetails?.universeId || item?.badgeDetails?.gameId || "",
+                name: item?.badgeDetails?.universeName || "",
+              },
+            });
+          }
+        }
       }
       if (!data.nextPageToken) break;
       pageToken = data.nextPageToken;
     }
   } catch {
+    if (cached && cached.staleUntil > now) {
+      const filtered = new Set();
+      for (const id of cached.payload.ids || []) if (wanted.has(Number(id))) filtered.add(Number(id));
+      return { ok: true, forbidden: Boolean(cached.payload.forbidden), stale: true, set: filtered, recentRaw: cached.payload.recentRaw || [] };
+    }
     return { ok: false, forbidden: false, stale: false, set: new Set(), recentRaw: [] };
   }
 
+  badgeCache.set(uid, {
+    expiresAt: now + BADGE_TTL_MS,
+    staleUntil: now + BADGE_STALE_MS,
+    payload: { forbidden: false, ids: [...owned], recentRaw },
+  });
+
   const filtered = new Set();
   for (const id of owned) if (wanted.has(id)) filtered.add(id);
-  return { ok: true, forbidden: false, stale: false, set: filtered, recentRaw: [] };
+  return { ok: true, forbidden: false, stale: false, set: filtered, recentRaw };
 }
 
 function extractRequestIp(req, bodyAutoIp = null) {
@@ -240,7 +294,7 @@ const FAV_GAMES_TTL_MS = 5 * 60 * 1000;
 
 let robloxQueue = Promise.resolve();
 let lastRobloxCall = 0;
-const MIN_GAP_MS = 1200; // minimal jeda antar request Roblox dari VPS
+const MIN_GAP_MS = 500; // minimal jeda antar request Roblox dari VPS (dioptimalkan untuk 100+ akun)
 
 function enqueueRoblox(fn) {
   const run = robloxQueue.then(async () => {
@@ -612,33 +666,50 @@ app.post("/api/check", async (req, res) => {
         .map((s) => s.trim())
         .filter(Boolean);
 
-  const results = [];
+  const allBadgeIds = [
+    ...Object.values(CONFIG.fischCatches),
+    ...Object.values(CONFIG.mm2Levels),
+    CONFIG.bloxFruitsSea.secondSea,
+    CONFIG.bloxFruitsSea.thirdSea,
+    ...CONFIG.rivalsBadges,
+    ...CONFIG.adoptMeBadges,
+  ];
 
-  for (const line of lines.slice(0, 50)) {
+  const batchSlice = lines.slice(0, 200);
+  const CONCURRENCY = 6;
+  const results = new Array(batchSlice.length);
+  let nextIdx = 0;
+
+  async function processOneLine(line, idx) {
     const parsed = parseLine(line, fallbackIp);
     if (!parsed) {
-      results.push({ raw: line, error: "Format tidak valid" });
-      continue;
+      results[idx] = { raw: line, error: "Format tidak valid" };
+      return;
+    }
+
+    if (parsed.loginType === "login email") {
+      results[idx] = {
+        ...parsed,
+        userId: null,
+        username: "username email sistem tidak bisa mengecek",
+        displayName: "username email sistem tidak bisa mengecek",
+        statusCheck: "login email",
+        inventoryStatus: "unknown",
+        skipDatpol: true,
+      };
+      return;
     }
 
     const userId = await resolveUserId(parsed);
     if (!userId) {
-      results.push({
+      results[idx] = {
         ...parsed,
         userId: null,
-        statusCheck: parsed.loginType === "login email" ? "login email" : "not found",
-      });
-      continue;
+        statusCheck: "not found",
+        inventoryStatus: "unknown",
+      };
+      return;
     }
-
-    const allBadgeIds = [
-      ...Object.values(CONFIG.fischCatches),
-      ...Object.values(CONFIG.mm2Levels),
-      CONFIG.bloxFruitsSea.secondSea,
-      CONFIG.bloxFruitsSea.thirdSea,
-      ...CONFIG.rivalsBadges,
-      ...CONFIG.adoptMeBadges,
-    ];
 
     const [profileRes, social, favRes, invCollectibles, hatCheck, awarded, bundleChecks] =
       await Promise.all([
@@ -661,7 +732,7 @@ app.post("/api/check", async (req, res) => {
 
     const avatarRes = await fetchJsonSafe(
       `https://thumbnails.roblox.com/v1/users/avatar-headshot?userIds=${userId}&size=150x150&format=Png&isCircular=false`,
-      { retries: 2, baseDelay: 900 }
+      { retries: 1, baseDelay: 600 }
     );
     const avatarImage = avatarRes.data?.data?.[0]?.imageUrl || null;
 
@@ -698,8 +769,10 @@ app.post("/api/check", async (req, res) => {
     const rivalsCount = CONFIG.rivalsBadges.filter((id) => ownedBadges.has(Number(id))).length;
     const adoptMeCount = CONFIG.adoptMeBadges.filter((id) => ownedBadges.has(Number(id))).length;
 
-    const collectibles = invCollectibles.data?.data || [];
-    const collectibleIds = collectibles.map((c) => c.assetId).filter(Boolean);
+    const collectibles = Array.isArray(invCollectibles.data?.data) ? invCollectibles.data.data : [];
+    const normalizedLimiteds = normalizeLimiteds(collectibles, wearingWithThumb);
+    const collectibleIds = normalizedLimiteds.map((l) => l.assetId).filter(Boolean);
+
     const rawFavList = Array.isArray(favRes?.data?.data)
       ? favRes.data.data
       : Array.isArray(favRes?.data)
@@ -721,8 +794,13 @@ app.post("/api/check", async (req, res) => {
     );
 
     const badgesStatus = awarded.forbidden ? "forbidden" : (awarded.stale ? "stale" : "ok");
+    const limitedsWithThumb = normalizedLimiteds.map((l) => {
+      const aid = String(l.assetId);
+      const thumb = assetThumbs[aid] || `https://thumbnails.roblox.com/v1/assets?assetIds=${encodeURIComponent(aid)}&returnPolicy=PlaceHolder&size=150x150&format=Png&isCircular=false`;
+      return { ...l, thumbnail: thumb, imageUrl: thumb };
+    });
 
-    results.push({
+    results[idx] = {
       ...parsed,
       userId,
       username: profileRes.data?.name || parsed.identifier,
@@ -738,10 +816,8 @@ app.post("/api/check", async (req, res) => {
       badgeBlocked: awarded.forbidden,
       recentBadgeGames,
       favoriteGames,
-      limiteds: normalizeLimiteds(collectibles, wearingWithThumb).map((l) => ({
-  ...l,
-  thumbnail: assetThumbs[String(l.assetId)] || null,
-})),
+      limiteds: limitedsWithThumb,
+      rap: limitedsWithThumb.reduce((s, x) => s + (Number(x.rap) || 0), 0),
       badges: {
         fisch: {
           catchesMilestones: fischCatches,
@@ -760,8 +836,17 @@ app.post("/api/check", async (req, res) => {
         adoptMeLabel: `adoptme (${adoptMeCount})`,
         adoptMeCount,
       },
-    });
+    };
   }
+
+  const workers = Array.from({ length: Math.min(CONCURRENCY, batchSlice.length) }, async () => {
+    while (true) {
+      const idx = nextIdx++;
+      if (idx >= batchSlice.length) break;
+      await processOneLine(batchSlice[idx], idx);
+    }
+  });
+  await Promise.all(workers);
 
   const uniqueIps = [...new Set(results.map((x) => x.ip).filter(Boolean))];
   const geoEntries = await Promise.all(
