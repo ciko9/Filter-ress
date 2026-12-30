@@ -326,6 +326,11 @@ async function fetchJsonSafe(url, { retries = 3, baseDelay = 1200 } = {}) {
       if (res.status === 403) {
         return { ok: false, status: 403, data: null };
       }
+      if (res.status === 429) {
+        rateLimitHits += 1;
+        lastRateLimitAt = new Date().toISOString();
+        console.warn(`[RATE-LIMIT 429] ${url} (attempt ${i + 1}/${retries + 1})`);
+      }
       if (i < retries && (res.status === 429 || res.status >= 500)) {
         const retryAfterSec = Number(res.headers.get("retry-after"));
         const delay =
@@ -653,8 +658,19 @@ async function resolveFavoriteGames(userId, existingFavGames = [], recentBadgeGa
   return [];
 }
 
+let rateLimitHits = 0;
+let lastRateLimitAt = null;
+const statusCounts = { ok: 0, notFound: 0, email: 0, private: 0, rateLimited: 0, failed: 0 };
+
 app.get("/api/health", (req, res) => {
-  res.json({ ok: true, service: "filter-ress-api" });
+  res.json({
+    ok: true,
+    service: "filter-ress-api",
+    rateLimitHits,
+    lastRateLimitAt,
+    statusCounts,
+    queueGapMs: MIN_GAP_MS,
+  });
 });
 
 app.post("/api/check", async (req, res) => {
@@ -867,7 +883,24 @@ app.post("/api/check", async (req, res) => {
     item.rap = lims.reduce((s, x) => s + (Number(x.rap) || 0), 0);
   }
 
-  res.json({ ok: true, count: results.length, results });
+  let batch429 = 0;
+  for (const item of results) {
+    if (!item) continue;
+    if (item.loginType === "login email") statusCounts.email += 1;
+    else if (!item.userId) statusCounts.notFound += 1;
+    else if (item.inventoryStatus === "private") statusCounts.private += 1;
+    else statusCounts.ok += 1;
+  }
+  console.log(
+    `[CHECK] count=${results.length} rateLimitHits=${rateLimitHits} last429=${lastRateLimitAt || "-"}`
+  );
+  res.json({
+    ok: true,
+    count: results.length,
+    rateLimitHits,
+    lastRateLimitAt,
+    results,
+  });
 });
 
 app.listen(PORT, "127.0.0.1", () => {
