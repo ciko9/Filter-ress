@@ -1,3 +1,42 @@
+
+// Anti-429 helper with exponential backoff + jitter
+async function fetchWithRetry429(url, options = {}, maxRetries = 3, baseDelayMs = 450) {
+  let lastRes = null;
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    const res = await fetch(url, options);
+    lastRes = res;
+    if (res.status !== 429) return res;
+    const retryAfter = Number(res.headers.get("retry-after") || 0);
+    const delay = retryAfter > 0
+      ? Math.min(5000, retryAfter * 1000)
+      : Math.min(4000, baseDelayMs * Math.pow(2, attempt)) + Math.floor(Math.random() * 180);
+    await new Promise(r => setTimeout(r, delay));
+  }
+  return lastRes;
+}
+
+function enrichAccountThumbnailsAndRap(acc) {
+  const wearing = Array.isArray(acc.wearing) ? acc.wearing.map(w => {
+    const assetId = String(w?.assetId || w?.id || "").replace(/\D+/g, "");
+    const thumbnail = w?.thumbnail || w?.imageUrl || (assetId ? `https://thumbnails.roblox.com/v1/assets?assetIds=${encodeURIComponent(assetId)}&returnPolicy=PlaceHolder&size=150x150&format=Png&isCircular=false` : "");
+    return { ...w, assetId, thumbnail, imageUrl: thumbnail };
+  }) : [];
+
+  const rawLim = Array.isArray(acc.limiteds) ? acc.limiteds : (Array.isArray(acc.limitedItems) ? acc.limitedItems : []);
+  let limRapSum = 0;
+  const limiteds = rawLim.map(l => {
+    const assetId = String(l?.assetId || l?.id || "").replace(/\D+/g, "");
+    const rap = Math.max(0, Number(l?.rap ?? l?.recentAveragePrice ?? 0) || 0);
+    limRapSum += rap;
+    const imageUrl = l?.imageUrl || l?.thumbnail || (assetId ? `https://thumbnails.roblox.com/v1/assets?assetIds=${encodeURIComponent(assetId)}&returnPolicy=PlaceHolder&size=150x150&format=Png&isCircular=false` : "");
+    return { ...l, assetId, rap, imageUrl, thumbnail: imageUrl };
+  });
+
+  const baseRap = Math.max(0, Number(acc.rap || 0) || 0);
+  const rap = Math.max(baseRap, limRapSum);
+  return { ...acc, wearing, limiteds, limitedItems: limiteds, rap };
+}
+
 const express = require("express");
 const cors = require("cors");
 
