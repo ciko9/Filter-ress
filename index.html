@@ -1795,11 +1795,21 @@ async function runFilter(){
           body: JSON.stringify({ text: chunk.join("\n"), autoIp })
         });
         const data = await resp.json();
-        if (data && data.ok && Array.isArray(data.results)) backendResults = data.results;
-        else throw new Error("Backend tidak mengembalikan results");
+        if (resp.ok && data && data.ok && Array.isArray(data.results) && data.results.length) {
+          backendResults = data.results;
+          if (Number(data.rateLimitHits || 0) > 0) {
+            LiveScreen.push("429-LIMIT", `TOTAL:${data.rateLimitHits}`);
+          }
+        } else {
+          throw new Error(data?.error || `HTTP ${resp.status}`);
+        }
       } catch {
-        backendResults = chunk.map((line, idx) => buildFallbackAccountResult(line, autoIp, i + idx));
-        LiveScreen.push("AUTO-IP", "FALLBACK");
+        backendResults = chunk.map((line, idx) => {
+          const fb = buildFallbackAccountResult(line, autoIp, i + idx);
+          fb.statusCheck = "fallback/429";
+          return fb;
+        });
+        LiveScreen.push("AUTO-IP", "FALLBACK/429");
       }
 
       for (const r of backendResults) {
