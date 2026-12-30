@@ -652,7 +652,7 @@
           <div class="dash-sub">Total Dicek</div>
         </div>
         <div class="akum-box">
-          <div class="lbl">Akumulasi RAP</div>
+          <div class="lbl">Akumulasi Lims</div>
           <div class="val" id="itemRap">0</div>
         </div>
       </div>
@@ -752,7 +752,7 @@
       <div class="kpi-3" style="margin-bottom:14px">
         <div class="kpi"><div class="ic">📦</div><div><div class="n" id="batchTabTotalBatch">0</div><div class="l">Total Batch</div></div></div>
         <div class="kpi"><div class="ic">👥</div><div><div class="n" id="batchTabTotalAcc">0</div><div class="l">Total Akun</div></div></div>
-        <div class="kpi"><div class="ic">💎</div><div><div class="n" id="batchTabTotalRap">0</div><div class="l">Total RAP</div></div></div>
+        <div class="kpi"><div class="ic">💎</div><div><div class="n" id="batchTabTotalRap">0</div><div class="l">Total Lims</div></div></div>
       </div>
       <div class="batch-list" id="batchTabList"></div>
       <button class="btn-main" type="button" onclick="startNewBatchFlow()">+ Cek / Buat Batch Baru</button>
@@ -802,7 +802,7 @@
 
         <div class="fd-row2">
           <button type="button" class="pick-btn" id="fdRapBtn" style="margin:0" onclick="togglePickMenu('rap',event)">
-            <span class="p-left" id="fdRapLabel">Semua RAP</span>
+            <span class="p-left" id="fdRapLabel">Semua Lims</span>
             <span>v</span>
           </button>
           <button type="button" class="fd-reset" onclick="resetStokFilters()">Reset</button>
@@ -1590,7 +1590,7 @@ function openUserQuickBox(id, ev){
       <button type="button" style="background:none;border:0;color:var(--muted);font-weight:900;cursor:pointer" onclick="closeUserQuickBox()">✕</button>
     </div>
     <div class="user-quick-row"><span style="color:var(--muted)">IP</span><span style="font-family:monospace">${esc(r.ip || "-")}</span></div>
-    <div class="user-quick-row"><span style="color:var(--muted)">RAP</span><span>${Number(r.rap||0).toLocaleString("id-ID")}</span></div>
+    <div class="user-quick-row"><span style="color:var(--muted)">Lims</span><span>${Number(r.rap||0).toLocaleString("id-ID")}</span></div>
     <div class="user-quick-row"><span style="color:var(--muted)">Badge</span><span>${esc(favNames.slice(0,2).join(", ") || "-")}</span></div>
     <div class="user-quick-acts">
       <button type="button" class="user-quick-btn hot" data-copy="${esc(r.username || "")}">Copy</button>
@@ -2345,7 +2345,7 @@ function togglePickMenu(kind, ev){
     limited:{title:"Semua item limited",ph:"Cari item limited...",val:state.limitedFilter||"all",items:_pickCache.limited},
     game:{title:"Semua game",ph:"Cari game...",val:state.gameFilter||"all",items:_pickCache.game},
     country:{title:"Semua negara",ph:"Cari negara...",val:state.countryFilter||"all",items:_pickCache.country},
-    rap:{title:"Semua RAP",ph:"Cari filter RAP...",val:state.rapFilter||"all",items:_pickCache.rap}
+    rap:{title:"Semua Lims",ph:"Cari filter RAP...",val:state.rapFilter||"all",items:_pickCache.rap}
   };
   const m = metaMap[kind]||metaMap.limited;
   let html = `<div class="pick-head"><span>${m.title}</span><button type="button" style="background:none;border:0;color:#fff;font-weight:900;cursor:pointer" onclick="closePickMenu()">✕</button></div>
@@ -2406,12 +2406,12 @@ function renderStok(){
   const gLbl = document.getElementById("fdGameLabel"); if(gLbl){ const s=gameArr.find(x=>x.key===state.gameFilter); gLbl.textContent = s?`${s.name} (${s.count})`:`Semua game (${gameArr.length})`; }
 
   const rapArr = [
-    {key:"gt0",name:"RAP > 0",imageUrl:"",count:list.filter(r=>(Number(r.rap)||0)>0).length},
-    {key:"10k",name:"RAP ≥ 10K",imageUrl:"",count:list.filter(r=>(Number(r.rap)||0)>=10000).length},
-    {key:"50k",name:"RAP ≥ 50K",imageUrl:"",count:list.filter(r=>(Number(r.rap)||0)>=50000).length}
+    {key:"gt0",name:"Lims > 0",imageUrl:"",count:list.filter(r=>(Number(r.rap)||0)>0).length},
+    {key:"10k",name:"Lims ≥ 10K",imageUrl:"",count:list.filter(r=>(Number(r.rap)||0)>=10000).length},
+    {key:"50k",name:"Lims ≥ 50K",imageUrl:"",count:list.filter(r=>(Number(r.rap)||0)>=50000).length}
   ];
   _pickCache.rap = rapArr;
-  const rLbl = document.getElementById("fdRapLabel"); if(rLbl){ const s=rapArr.find(x=>x.key===state.rapFilter); rLbl.textContent = s?`${s.name} (${s.count})`:"Semua RAP"; }
+  const rLbl = document.getElementById("fdRapLabel"); if(rLbl){ const s=rapArr.find(x=>x.key===state.rapFilter); rLbl.textContent = s?`${s.name} (${s.count})`:"Semua Lims"; }
 
   const c = {
     all:list.length,
@@ -2523,7 +2523,7 @@ function renderStok(){
         <div style="flex:1;min-width:0">
           <div class="sk-name" data-open="${r.id}">${esc(r.displayName||r.username)}</div>
           <div class="sk-handle" onclick="openUserQuickBox('${r.id}',event)">@${esc(r.username)} · ID ${esc(r.userId||"-")}</div>
-          <div class="sk-meta"><span class="pill ${mb.cls}">${mb.htmlSafe?mb.txt:esc(mb.txt)}</span><span class="pill">💎 RAP ${accRap.toLocaleString("id-ID")} R$</span></div>
+          <div class="sk-meta"><span class="pill ${mb.cls}">${mb.htmlSafe?mb.txt:esc(mb.txt)}</span><span class="pill">💎 Lims ${accRap.toLocaleString("id-ID")} R$</span></div>
         </div>
       </div>
       <div class="sk-ip"><span>${renderFlagBadge(r.country, r.ipGeo?.countryCode)} <b>${esc(c.name)}${r.ipGeo?.city ? `, ${esc(r.ipGeo.city)}` : ""}</b></span><span style="color:var(--muted);font-family:monospace">IP: ${esc(r.ip||"-")}</span></div>
@@ -2569,7 +2569,7 @@ function openDetail(id){
       <div><div class="detail-name">${esc(r.displayName||r.username)}</div><div class="detail-handle">@${esc(r.username)} • ID: ${esc(r.userId||"-")}</div><div class="detail-badges"><span class="d-badge ${r.isBanned?'banned':'active'}">${r.isBanned?'Banned':'Aktif'}</span><span class="d-badge date">${mb.htmlSafe?mb.txt:esc(mb.txt)}${mb.proof ? ` · ${esc(mb.proof)}` : ""}</span><span class="d-badge date">Dibuat: ${esc(formatAccountCreated(r))}</span></div></div>
     </div>
     <button type="button" class="detail-copy-btn" data-copy="${esc(`${r.username||""}:${r.password||""}:${r.ip||""}`)}">SALIN USN:PASS:IP</button>
-    <div class="detail-stats"><div class="d-stat"><div class="lbl">Teman</div><div class="val">${esc(r.friendsCount??"-")}</div></div><div class="d-stat"><div class="lbl">Followers</div><div class="val">${esc(r.followersCount??"-")}</div></div><div class="d-stat"><div class="lbl">RAP</div><div class="val">${detailRap.toLocaleString("id-ID")} R$</div></div></div>
+    <div class="detail-stats"><div class="d-stat"><div class="lbl">Teman</div><div class="val">${esc(r.friendsCount??"-")}</div></div><div class="d-stat"><div class="lbl">Followers</div><div class="val">${esc(r.followersCount??"-")}</div></div><div class="d-stat"><div class="lbl">Lims</div><div class="val">${detailRap.toLocaleString("id-ID")} R$</div></div></div>
     <div class="d-section"><div class="d-sec-title">BIO</div><div class="d-bio">${r.bio?esc(r.bio):"(Tidak ada bio)"}</div></div>
     <div class="d-section"><div class="d-sec-title">BADGE GAME</div>${badgeChips ? `<div class="sk-row-inline">${badgeChips}</div>` : (badgeBlocked ? `<div class="badge-403-note">Badge dibatasi (403) · endpoint badge menolak akses tanpa auth/konteks</div>` : `<div class="d-empty">Tidak ada badge game terdeteksi</div>`)}${(Array.isArray(r.recentBadgeGames)&&r.recentBadgeGames.length)?`<div class="d-scroll" style="margin-top:8px">${r.recentBadgeGames.slice(0,5).map(g=>{const th=safeUrl(g.thumbnail||resolveGameThumb(g));return `<div class="d-fav-card">${th?`<img src="${th}" alt="${esc(g.name||"Game")}" loading="lazy" onerror="this.style.display='none'">`:`<div class="thumb-fb">GAME</div>`}<div class="nm">${esc(g.name||"Game")} · ${Number(g.badgeCount||0)} badge</div></div>`;}).join("")}</div>`:""}</div>
     <div class="d-section"><div class="d-sec-title">SEDANG DIPAKAI</div><div class="d-scroll">${wearing.length?wearing.map(a=>{const img=safeUrl(a.imageUrl||a.thumbnail||(a.assetId?assetThumbUrl(a.assetId):""));return `<div class="d-item-card">${img?`<img src="${img}" alt="${esc(a.name||"Asset")}" loading="lazy" onerror="this.style.display='none'">`:`<div class="thumb-fb">ASSET</div>`}<div class="nm">${esc(a.name||a.id||"Asset")}</div></div>`;}).join(""):`<div class="d-empty">Kosong</div>`}</div></div>
