@@ -49,6 +49,42 @@ async function getRolimonsItemsMap() {
   }
 }
 
+async function buildWearingRolimonsFallback(wearingWithThumb = []) {
+  const list = Array.isArray(wearingWithThumb) ? wearingWithThumb : [];
+  if (!list.length) return [];
+  const map = await getRolimonsItemsMap();
+  if (!map || !map.size) return [];
+
+  const seen = new Set();
+  const out = [];
+  for (const w of list) {
+    const aid = String(w?.assetId ?? w?.id ?? "").replace(/\D+/g, "");
+    if (!aid || seen.has(aid)) continue;
+    const meta = map.get(aid);
+    if (!meta) continue;
+    seen.add(aid);
+
+    const rap = Math.max(0, Number(meta.rap || 0) || 0);
+    const thumb =
+      w?.thumbnail ||
+      w?.imageUrl ||
+      `https://thumbnails.roblox.com/v1/assets?assetIds=${encodeURIComponent(aid)}&returnPolicy=PlaceHolder&size=150x150&format=Png&isCircular=false`;
+
+    out.push({
+      assetId: aid,
+      name: meta.name || w?.name || `Limited #${aid}`,
+      rap,
+      robuxPrice: rap,
+      value: Number(meta.value ?? rap) || rap,
+      serialNumber: null,
+      thumbnail: thumb,
+      imageUrl: thumb,
+      source: "wearing-rolimons-fallback",
+    });
+  }
+  return out;
+}
+
 async function applyRolimonsFallback(limiteds = []) {
   const list = Array.isArray(limiteds) ? limiteds : [];
   if (!list.length) return [];
@@ -889,7 +925,10 @@ app.post("/api/check", async (req, res) => {
     const adoptMeCount = CONFIG.adoptMeBadges.filter((id) => ownedBadges.has(Number(id))).length;
 
     const collectibles = Array.isArray(invCollectibles.data?.data) ? invCollectibles.data.data : [];
-    const normalizedLimiteds = normalizeLimiteds(collectibles, wearingWithThumb);
+    let normalizedLimiteds = normalizeLimiteds(collectibles, wearingWithThumb);
+    if (!normalizedLimiteds.length) {
+      normalizedLimiteds = await buildWearingRolimonsFallback(wearingWithThumb);
+    }
     const collectibleIds = normalizedLimiteds.map((l) => l.assetId).filter(Boolean);
 
     const rawFavList = Array.isArray(favRes?.data?.data)
@@ -915,7 +954,7 @@ app.post("/api/check", async (req, res) => {
     const badgesStatus = awarded.forbidden ? "forbidden" : (awarded.stale ? "stale" : "ok");
     const limitedsWithThumb = normalizedLimiteds.map((l) => {
       const aid = String(l.assetId);
-      const thumb = assetThumbs[aid] || `https://thumbnails.roblox.com/v1/assets?assetIds=${encodeURIComponent(aid)}&returnPolicy=PlaceHolder&size=150x150&format=Png&isCircular=false`;
+      const thumb = l.thumbnail || l.imageUrl || assetThumbs[aid] || `https://thumbnails.roblox.com/v1/assets?assetIds=${encodeURIComponent(aid)}&returnPolicy=PlaceHolder&size=150x150&format=Png&isCircular=false`;
       return { ...l, thumbnail: thumb, imageUrl: thumb };
     });
 
@@ -1012,3 +1051,9 @@ app.post("/api/check", async (req, res) => {
 app.listen(PORT, "127.0.0.1", () => {
   console.log(`Checker API running on http://127.0.0.1:${PORT}`);
 });
+```[cite: 6]
+
+### Cara Pasang & Tes Singkat
+1. Timpa `/opt/filter-ress-api/server.js` dengan kode di atas, lalu cek syntax:
+   ```bash
+   node --check /opt/filter-ress-api/server.js
