@@ -1825,7 +1825,8 @@ async function runFilter(){
         const limitedItems = rawLim.map(l => ({ assetId:String(l.assetId||l.id||''), name:l.name||`Limited #${l.assetId||l.id||''}`, imageUrl:resolveLimitedThumb(l), rap:Number(l.rap||l.recentAveragePrice||0) }));
         const ipGeo = r.ipGeo || null;
         const countryLabel = ipGeo?.country || r.country || null;
-        const computedRap = Number(r.rap || limitedItems.reduce((s, x) => s + (Number(x.rap) || 0), 0) || 0);
+        const limRapSum = limitedItems.reduce((s, x) => s + (Number(x.rap) || 0), 0);
+        const computedRap = Math.max(Number(r.rap || 0), limRapSum);
         const displayUsername = isEmailLogin ? "username email sistem tidak bisa mengecek" : (r.username || rawFirst || "-");
         LiveScreen.setCurrent(displayUsername, statusCheck.toUpperCase());
         all.push({
@@ -1860,7 +1861,7 @@ async function runFilter(){
           badges: r.badges || {},
           recentBadgeGames: Array.isArray(r.recentBadgeGames) ? r.recentBadgeGames : [],
           badgesStatus: r.badgesStatus || (r.badgeBlocked ? "forbidden" : "ok"),
-          wearing: Array.isArray(r.wearing) ? r.wearing : [],
+          wearing: Array.isArray(r.wearing) ? r.wearing.map(w => ({ ...w, thumbnail: w.thumbnail || w.imageUrl || (w.assetId ? assetThumbUrl(w.assetId) : null) })) : [],
           bio: "",
           rap: computedRap,
           mark: "none",
@@ -2116,6 +2117,26 @@ const COUNTRY_MAP = {
   JP:{name:"Jepang",flag:"🇯🇵"}, KR:{name:"Korea Selatan",flag:"🇰🇷"}, US:{name:"Amerika Serikat",flag:"🇺🇸"},
   GB:{name:"Inggris",flag:"🇬🇧"}, AU:{name:"Australia",flag:"🇦🇺"}, DE:{name:"Jerman",flag:"🇩🇪"}
 };
+const COUNTRY_CODE_BY_NAME = Object.fromEntries(
+  Object.entries(COUNTRY_MAP).map(([code, v]) => [v.name.toLowerCase(), code])
+);
+function resolveCountryCode(rawCountry, rawCode){
+  const cc = String(rawCode || "").trim().toUpperCase();
+  if (/^[A-Z]{2}$/.test(cc)) return cc;
+  const txt = String(rawCountry || "").trim().toLowerCase();
+  if (!txt || txt === "-" || txt === "tidak diketahui" || txt === "unknown") return "";
+  if (txt === "lokal" || txt === "localhost") return "LOCAL";
+  return COUNTRY_CODE_BY_NAME[txt] || "";
+}
+function renderFlagBadge(rawCountry, rawCode){
+  const cc = resolveCountryCode(rawCountry, rawCode);
+  if (cc === "LOCAL") return `<span style="display:inline-flex;align-items:center;padding:1px 6px;border-radius:6px;background:rgba(56,189,248,.16);color:#7dd3fc;font-size:10px;font-weight:900;margin-right:4px">LAN</span>`;
+  if (/^[A-Z]{2}$/.test(cc)) {
+    const low = cc.toLowerCase();
+    return `<img src="https://flagcdn.com/24x18/${low}.png" srcset="https://flagcdn.com/48x36/${low}.png 2x" alt="${esc(cc)}" style="width:20px;height:15px;border-radius:3px;object-fit:cover;vertical-align:-2px;margin-right:5px;border:1px solid rgba(255,255,255,.18)" onerror="this.outerHTML='<span style=\'display:inline-flex;align-items:center;padding:1px 5px;border-radius:5px;background:rgba(255,255,255,.12);font-size:10px;font-weight:900;margin-right:4px\'>${esc(cc)}</span>'">`;
+  }
+  return `<span style="display:inline-flex;align-items:center;padding:1px 5px;border-radius:5px;background:rgba(255,255,255,.1);color:var(--muted);font-size:10px;font-weight:900;margin-right:4px">IP</span>`;
+}
 function normalizeCountry(raw){
   const t = String(raw||"").trim();
   if(!t || t==="-" || /unknown|tidak diketahui/i.test(t)) return {name:"Tidak diketahui",flag:"🏳️"};
@@ -2452,10 +2473,11 @@ function renderStok(){
           <div class="sk-meta"><span class="pill ${mb.cls}">${mb.htmlSafe?mb.txt:esc(mb.txt)}</span><span class="pill">💎 RAP ${Number(r.rap||0).toLocaleString("id-ID")}</span></div>
         </div>
       </div>
-      <div class="sk-ip"><span>${c.flag} <b>${esc(c.name)}${r.ipGeo?.city ? `, ${esc(r.ipGeo.city)}` : ""}</b></span><span style="color:var(--muted);font-family:monospace">IP: ${esc(r.ip||"-")}</span></div>
+      <div class="sk-ip"><span>${renderFlagBadge(r.country, r.ipGeo?.countryCode)} <b>${esc(c.name)}${r.ipGeo?.city ? `, ${esc(r.ipGeo.city)}` : ""}</b></span><span style="color:var(--muted);font-family:monospace">IP: ${esc(r.ip||"-")}</span></div>
       <div class="sk-row-inline">${statusPill}${socialChips}${specials.join("")}${badgeChips}</div>
       <div class="sk-row-inline"><span style="font-size:10px;color:var(--muted);font-weight:800">BADGE:</span>${badgeRowHtml}</div>
-      ${limitedItems.length?`<div class="sk-row-inline"><span style="font-size:10px;color:var(--muted);font-weight:800">LIMITED (${limitedItems.length}):</span>${limitedItems.slice(0,5).map(it=>{const th=safeUrl(resolveLimitedThumb(it));return `<span class="sk-fav-chip">${th?`<img class="sk-thumb-mini" src="${th}" data-retry="0" data-kind="asset" data-id="${esc(it.assetId||'')}" onerror="handleImgError(this,'','asset','${esc(it.assetId||'')}')">`:""}${esc(it.name||"Item")}</span>`;}).join("")}${limitedItems.length>5?`<span class="sk-fav-chip">+${limitedItems.length-5}</span>`:""}</div>`:""}
+      ${(Array.isArray(r.wearing)&&r.wearing.length)?`<div class="sk-row-inline"><span style="font-size:10px;color:var(--muted);font-weight:800">DIPAKAI (${r.wearing.length}):</span>${r.wearing.slice(0,5).map(w=>{const th=safeUrl(w.thumbnail||w.imageUrl||(w.assetId?assetThumbUrl(w.assetId):""));return `<span class="sk-fav-chip">${th?`<img class="sk-thumb-mini" src="${th}" data-retry="0" data-kind="asset" data-id="${esc(w.assetId||w.id||'')}" onerror="handleImgError(this,'','asset','${esc(w.assetId||w.id||'')}')">`:""}${esc(w.name||"Asset")}</span>`;}).join("")}${r.wearing.length>5?`<span class="sk-fav-chip">+${r.wearing.length-5}</span>`:""}</div>`:""}
+      ${limitedItems.length?`<div class="sk-row-inline"><span style="font-size:10px;color:var(--muted);font-weight:800">LIMITED (${limitedItems.length}):</span>${limitedItems.slice(0,5).map(it=>{const th=safeUrl(resolveLimitedThumb(it));const rapNum=Number(it.rap||0);return `<span class="sk-fav-chip">${th?`<img class="sk-thumb-mini" src="${th}" data-retry="0" data-kind="asset" data-id="${esc(it.assetId||'')}" onerror="handleImgError(this,'','asset','${esc(it.assetId||'')}')">`:""}${esc(it.name||"Item")}${rapNum>0?` <b style="color:#f59e0b">${rapNum.toLocaleString("id-ID")} R$</b>`:""}</span>`;}).join("")}${limitedItems.length>5?`<span class="sk-fav-chip">+${limitedItems.length-5}</span>`:""}</div>`:""}
       <div class="sk-btns"><button class="sk-btn primary" data-copy="${esc(r.username||'')}">Copy USN</button><button class="sk-btn" data-copy="${esc(r.password||'')}">Copy PW</button></div>
       <div class="sk-actions">
         <button class="sk-act ${mark==='valid'?'chosen-valid':''}" data-mark="valid" data-id="${r.id}"><svg viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="2.2"/><path d="M8 12.5l2.6 2.6L16.5 9.2" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>VALID</span></button>
@@ -2847,7 +2869,11 @@ function renderAll(){
   const mine = getUserBatches(u.id), all = mine.flatMap(x => x.results || []);
   document.getElementById("statDicek").textContent = all.length;
   document.getElementById("statOk").textContent = all.filter(x => x.status === "OK" || String(x.mark || "").toLowerCase() === "valid").length;
-  document.getElementById("itemRap").textContent = all.reduce((a,x) => a + (Number(x.rap)||0), 0).toLocaleString("id-ID");
+  document.getElementById("itemRap").textContent = all.reduce((a,x) => {
+    const rVal = Number(x.rap) || 0;
+    const lSum = Array.isArray(x.limitedItems) ? x.limitedItems.reduce((s,it)=>s+(Number(it.rap)||0),0) : 0;
+    return a + Math.max(rVal, lSum);
+  }, 0).toLocaleString("id-ID");
   document.getElementById("itemHeadless").textContent = all.filter(x => x.hasHeadless).length;
   document.getElementById("itemMalvinius").textContent = all.filter(x => x.malvinius).length;
   document.getElementById("itemKorblox").textContent = all.filter(x => x.hasKorblox).length;
