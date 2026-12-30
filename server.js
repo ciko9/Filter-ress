@@ -68,6 +68,38 @@ const CONFIG = {
   ],
 };
 
+const OPEN_CLOUD_API_KEY = process.env.OPEN_CLOUD_API_KEY || "/RJ4t+pYYUSDyMDu9i4sKG8c1QfNAM9o1vsY6Hpwdgrxg1z4ZXlKaGJHY2lPaUpTVXpJMU5pSXNJbXRwWkNJNkluTnBaeTB5TURJeExUQTNMVEV6VkRFNE9qVXhPalE1V2lJc0luUjVjQ0k2SWtwWFZDSjkuZXlKaGRXUWlPaUpTYjJKc2IzaEpiblJsY201aGJDSXNJbWx6Y3lJNklrTnNiM1ZrUVhWMGFHVnVkR2xqWVhScGIyNVRaWEoyYVdObElpd2lZbUZ6WlVGd2FVdGxlU0k2SWk5U1NqUjBLM0JaV1ZWVFJIbE5SSFU1YVRSelMwYzRZekZSWms1QlRUbHZNWFp6V1RaSWNIZGtaM0o0WnpGNk5DSXNJbTkzYm1WeVNXUWlPaUk1TkRneE5EUTBPVEF5SWl3aVpYaHdJam94TnprNE5UazRORFEyTENKcFlYUWlPakUzT1RnMU9UUTRORFlzSW01aVppSTZNVGM1T0RVNU5EZzBObjAuYkIwcWcxT0Jzb0ItVFgxbUxTcE9nbFVrdWtsMTFNNUF3TTJHVzZtazdFQ2lvQjVJWVdZWlNsQ1V2YjY3WmNCUVJ3YUdVSUl5b09IVXlmNk1mX2ZpRW1OWUhSTUtKMmtzYVNXSTRYbFVsc2tLNHd6d2sxWFJRVTJmR1ZOcnF1ejJveGRReEZkRTc1ZXlmT2ZadVhIakgwcDRCUnRoQ3V4R0J4Tm1PNkpuODdSbloybmx5TFV3V18zZXNQN2tDSmhzM0dCOTZ1VzcxQUFQZnB4MjlIQ1FCVHhYdFRILUhxRHFGZDJaV0pDWHNuX3lWVUlrWGI2UkwxQUE3NGJJZm9ZSzlEU2gyVWljMkUxWkFGNFFVemd0ZjJJLWVYT05sOVhHdXdtTXpuYTFJc0NOZXM1dkNidk1Rc3Z4N0dTVHdDV3ExOFpzSEJpaWFIR1VDWWg1akdoTV9n";
+
+async function fetchBadgesOpenCloud(userId, badgeIdsWanted) {
+  const wanted = new Set(badgeIdsWanted.map(Number).filter(Boolean));
+  const owned = new Set();
+  let pageToken = "";
+  const baseUrl = `https://apis.roblox.com/cloud/v2/users/${userId}/inventory-items`;
+  const headers = { "x-api-key": OPEN_CLOUD_API_KEY };
+
+  try {
+    while (true) {
+      const params = new URLSearchParams({ filter: "badges=true", maxPageSize: "100" });
+      if (pageToken) params.set("pageToken", pageToken);
+      const res = await fetch(`${baseUrl}?${params}`, { headers });
+      if (!res.ok) return { ok: false, forbidden: res.status === 403, stale: false, set: new Set(), recentRaw: [] };
+      const data = await res.json();
+      for (const item of data.inventoryItems || []) {
+        const badgeId = Number(item?.badgeDetails?.badgeId);
+        if (badgeId) owned.add(badgeId);
+      }
+      if (!data.nextPageToken) break;
+      pageToken = data.nextPageToken;
+    }
+  } catch {
+    return { ok: false, forbidden: false, stale: false, set: new Set(), recentRaw: [] };
+  }
+
+  const filtered = new Set();
+  for (const id of owned) if (wanted.has(id)) filtered.add(id);
+  return { ok: true, forbidden: false, stale: false, set: filtered, recentRaw: [] };
+}
+
 function extractRequestIp(req, bodyAutoIp = null) {
   const fwd = String(req?.headers?.["x-forwarded-for"] || "").split(",")[0].trim();
   const realIp = String(req?.headers?.["x-real-ip"] || "").trim();
@@ -615,7 +647,7 @@ app.post("/api/check", async (req, res) => {
         fetchJsonSafe(`https://games.roblox.com/v2/users/${userId}/favorite/games?limit=20&sortOrder=Desc`, { retries: 1 }),
         fetchJsonSafe(`https://inventory.roblox.com/v1/users/${userId}/assets/collector/items?limit=100`, { retries: 1 }),
         fetchJsonSafe(`https://inventory.roblox.com/v1/users/${userId}/items/Asset/${CONFIG.verifiedHatAssetId}/is-owned`, { retries: 1 }),
-        awardBadgeMap(userId, allBadgeIds),
+        fetchBadgesOpenCloud(userId, allBadgeIds),
         Promise.all(
           Object.entries(CONFIG.specialBundles).map(async ([key, bundleId]) => {
             const r = await fetchJsonSafe(
@@ -706,11 +738,10 @@ app.post("/api/check", async (req, res) => {
       badgeBlocked: awarded.forbidden,
       recentBadgeGames,
       favoriteGames,
-      limiteds: collectibles.map((c) => ({
-        assetId: c.assetId,
-        name: c.name,
-        thumbnail: assetThumbs[String(c.assetId)] || null,
-      })),
+      limiteds: normalizeLimiteds(collectibles, wearingWithThumb).map((l) => ({
+  ...l,
+  thumbnail: assetThumbs[String(l.assetId)] || null,
+})),
       badges: {
         fisch: {
           catchesMilestones: fischCatches,
